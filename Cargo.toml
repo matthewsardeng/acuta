@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/capture-win",
+    "crates/encode",
+    "crates/telemetry-win",
+    "crates/telemetry-format",
+    "crates/motion-core",
+    "crates/render",
+    "crates/export",
+    "crates/app",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+missing_safety_doc = "allow"

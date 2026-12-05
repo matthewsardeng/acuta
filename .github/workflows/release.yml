@@ -1,0 +1,100 @@
+name: Release (Windows NSIS & MSI)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Vendor pinned GPL-3.0 FFmpeg 8.0.1 DLLs
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/vendor-ffmpeg.ps1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build WASM crates (motion-core & render)
+        run: |
+          cargo build -p motion-core --lib --target wasm32-unknown-unknown --release
+          cargo build -p render --lib --target wasm32-unknown-unknown --release
+
+      - name: UI install, check, test, and build
+        working-directory: ui
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm lint
+          pnpm test
+          pnpm build
+
+      - name: Verify Rust formatting, clippy, and unit tests
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test -p recorder-app --lib
+
+      - name: Build Windows NSIS & MSI installers (Tauri 2)
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          RECORDER_SIGN_THUMBPRINT: ${{ secrets.RECORDER_SIGN_THUMBPRINT }}
+          RECORDER_SIGN_PFX_PATH: ${{ secrets.RECORDER_SIGN_PFX_PATH }}
+          RECORDER_SIGN_PFX_PASSWORD: ${{ secrets.RECORDER_SIGN_PFX_PASSWORD }}
+          RECORDER_REQUIRE_SIGNING: ${{ github.event_name == 'push' && '1' || '0' }}
+        run: |
+          Push-Location crates/app
+          try {
+            $extraArgs = @()
+            if (-not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+              $extraArgs += @("--config", "tauri.release.conf.json")
+            }
+            pnpm dlx @tauri-apps/cli@2 build @extraArgs --bundles nsis msi
+          } finally {
+            Pop-Location
+          }
+
+      - name: Upload Windows installers & updater signatures
+        uses: actions/upload-artifact@v4
+        with:
+          name: recorder-windows-x64-installers
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/nsis/*.sig
+            target/release/bundle/msi/*.msi
+            target/release/bundle/msi/*.sig
+          if-no-files-found: error

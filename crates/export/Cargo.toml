@@ -1,0 +1,39 @@
+[package]
+name = "export"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+encode = { path = "../encode" }
+gifski = { version = "1.34", default-features = false }
+imgref = "1.12"
+motion-core = { path = "../motion-core" }
+nnnoiseless = { version = "0.5", default-features = false }
+png = "0.18"
+render = { path = "../render" }
+rgb = "0.8"
+serde = { version = "1", features = ["derive"] }
+telemetry-format = { path = "../telemetry-format" }
+wgpu = "30.0"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
+] }
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+capture-win = { path = "../capture-win" }
+telemetry-win = { path = "../telemetry-win" }
+windows = { version = "0.62", features = [
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+
+[lints]
+workspace = true

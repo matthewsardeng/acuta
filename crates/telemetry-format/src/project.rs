@@ -1,0 +1,542 @@
+use crate::manifest::{RectPxManifest, SizePxManifest};
+use crate::{write_json_atomic, SCHEMA_VERSION};
+use serde::{Deserialize, Serialize};
+use std::io;
+use std::path::Path;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditRange {
+    pub src_in_us: u64,
+    pub src_out_us: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorRenderer {
+    #[default]
+    Vector,
+    Bitmap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SpringSettings {
+    pub stiffness: f64,
+    pub damping: f64,
+}
+
+impl Default for SpringSettings {
+    fn default() -> Self {
+        Self {
+            stiffness: 676.0,
+            damping: 52.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IdleHideSettings {
+    pub enabled: bool,
+    pub after_ms: u32,
+    pub fade_ms: u32,
+}
+
+impl Default for IdleHideSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            after_ms: 3_000,
+            fade_ms: 400,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RippleSettings {
+    pub enabled: bool,
+    pub radius: f64,
+    pub duration_ms: u32,
+    pub opacity: f64,
+}
+
+impl Default for RippleSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            radius: 28.0,
+            duration_ms: 320,
+            opacity: 0.45,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CursorSettings {
+    pub renderer: CursorRenderer,
+    pub size: f64,
+    pub spring: SpringSettings,
+    pub idle_hide: IdleHideSettings,
+    pub ripple: RippleSettings,
+}
+
+impl Default for CursorSettings {
+    fn default() -> Self {
+        Self {
+            renderer: CursorRenderer::Vector,
+            size: 1.0,
+            spring: SpringSettings::default(),
+            idle_hide: IdleHideSettings::default(),
+            ripple: RippleSettings::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutoZoomTriggers {
+    pub click: bool,
+    pub focus: bool,
+    pub caret: bool,
+}
+
+impl Default for AutoZoomTriggers {
+    fn default() -> Self {
+        Self {
+            click: true,
+            focus: true,
+            caret: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EasingCurve {
+    Linear,
+    EaseIn,
+    EaseOut,
+    #[default]
+    EaseInOut,
+    CubicOut,
+    Spring,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ZoomEase {
+    pub duration_ms: u32,
+    pub curve: EasingCurve,
+}
+
+impl Default for ZoomEase {
+    fn default() -> Self {
+        Self {
+            duration_ms: 350,
+            curve: EasingCurve::EaseInOut,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutoZoomSettings {
+    pub enabled: bool,
+    pub triggers: AutoZoomTriggers,
+    pub scale: f64,
+    pub hold_ms: u32,
+    pub min_gap_ms: u32,
+    pub ease_in: ZoomEase,
+    pub ease_out: ZoomEase,
+
+    pub allow_upscaling: bool,
+}
+
+impl Default for AutoZoomSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            triggers: AutoZoomTriggers::default(),
+            scale: 1.5,
+            hold_ms: 1_200,
+            min_gap_ms: 600,
+            ease_in: ZoomEase::default(),
+            ease_out: ZoomEase::default(),
+            allow_upscaling: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ZoomSegmentOrigin {
+    Auto,
+    Manual,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ZoomTarget {
+    FollowCursor { dead_zone: f64 },
+    FixedRect { rect: RectPxManifest },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ZoomSegment {
+    pub id: String,
+    pub origin: ZoomSegmentOrigin,
+    pub edited: bool,
+    pub start_us: u64,
+    pub end_us: u64,
+    pub scale: f64,
+    pub target: ZoomTarget,
+    pub ease_in: ZoomEase,
+    pub ease_out: ZoomEase,
+}
+
+impl ZoomSegment {
+    pub fn is_replaceable_auto(&self) -> bool {
+        self.origin == ZoomSegmentOrigin::Auto && !self.edited
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ZoomSettings {
+    pub auto: AutoZoomSettings,
+    pub segments: Vec<ZoomSegment>,
+}
+
+impl ZoomSettings {
+    pub fn replace_untouched_auto_segments(&mut self, generated: Vec<ZoomSegment>) {
+        self.segments.retain(|seg| !seg.is_replaceable_auto());
+        self.segments.extend(generated);
+        self.segments.sort_by_key(|seg| (seg.start_us, seg.end_us));
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GradientStop {
+    pub offset: f64,
+    pub color: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FrameBackground {
+    Solid {
+        color: String,
+    },
+    Gradient {
+        angle_deg: f64,
+        stops: Vec<GradientStop>,
+    },
+    Image {
+        path: String,
+    },
+}
+
+impl Default for FrameBackground {
+    fn default() -> Self {
+        Self::Solid {
+            color: "#111214".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShadowSettings {
+    pub blur: f64,
+    pub opacity: f64,
+    pub offset_y: f64,
+}
+
+impl Default for ShadowSettings {
+    fn default() -> Self {
+        Self {
+            blur: 32.0,
+            opacity: 0.45,
+            offset_y: 12.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FrameSettings {
+    pub background: FrameBackground,
+    pub padding_px: u32,
+    pub corner_radius_px: u32,
+    pub shadow: ShadowSettings,
+}
+
+impl Default for FrameSettings {
+    fn default() -> Self {
+        Self {
+            background: FrameBackground::default(),
+            padding_px: 48,
+            corner_radius_px: 12,
+            shadow: ShadowSettings::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SystemAudioSettings {
+    pub volume: f64,
+    pub muted: bool,
+}
+
+impl Default for SystemAudioSettings {
+    fn default() -> Self {
+        Self {
+            volume: 1.0,
+            muted: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MicAudioSettings {
+    pub volume: f64,
+    pub muted: bool,
+    pub denoise_rnnoise: bool,
+}
+
+impl Default for MicAudioSettings {
+    fn default() -> Self {
+        Self {
+            volume: 1.0,
+            muted: false,
+            denoise_rnnoise: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioTracksSettings {
+    pub system: SystemAudioSettings,
+    pub mic: MicAudioSettings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioProjectSettings {
+    pub tracks: AudioTracksSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExportSettings {
+    pub preset: String,
+    pub resolution: SizePxManifest,
+    pub fps: u32,
+    pub codec: String,
+    pub quality: u8,
+}
+
+impl Default for ExportSettings {
+    fn default() -> Self {
+        Self {
+            preset: "web".to_string(),
+            resolution: SizePxManifest {
+                width: 1920,
+                height: 1080,
+            },
+            fps: 60,
+            codec: "h264".to_string(),
+            quality: 18,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectFile {
+    pub schema_version: u16,
+    pub recording_path: String,
+    #[serde(default)]
+    pub edits: Vec<EditRange>,
+    #[serde(default)]
+    pub cursor: CursorSettings,
+    #[serde(default)]
+    pub zoom: ZoomSettings,
+    #[serde(default)]
+    pub frame: FrameSettings,
+    #[serde(default)]
+    pub audio: AudioProjectSettings,
+    #[serde(default)]
+    pub export: ExportSettings,
+}
+
+impl ProjectFile {
+    pub fn new(recording_path: impl Into<String>) -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            recording_path: recording_path.into(),
+            edits: Vec::new(),
+            cursor: CursorSettings::default(),
+            zoom: ZoomSettings::default(),
+            frame: FrameSettings::default(),
+            audio: AudioProjectSettings::default(),
+            export: ExportSettings::default(),
+        }
+    }
+
+    pub fn write_to_file(&self, path: &Path) -> io::Result<()> {
+        write_json_atomic(self, path)
+    }
+
+    pub fn read_from_file(path: &Path) -> io::Result<Self> {
+        let json = std::fs::read_to_string(path)?;
+        serde_json::from_str(&json).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_file_round_trip_matches_architecture_schema() {
+        let mut project = ProjectFile::new("rec_2026-12-03_2215");
+        project.edits.push(EditRange {
+            src_in_us: 1_000_000,
+            src_out_us: 15_000_000,
+        });
+        project.edits.push(EditRange {
+            src_in_us: 20_000_000,
+            src_out_us: 45_000_000,
+        });
+        project.zoom.segments.push(ZoomSegment {
+            id: "seg-auto-1".to_string(),
+            origin: ZoomSegmentOrigin::Auto,
+            edited: false,
+            start_us: 2_500_000,
+            end_us: 4_000_000,
+            scale: 1.5,
+            target: ZoomTarget::FollowCursor { dead_zone: 48.0 },
+            ease_in: ZoomEase::default(),
+            ease_out: ZoomEase::default(),
+        });
+        project.zoom.segments.push(ZoomSegment {
+            id: "seg-manual-1".to_string(),
+            origin: ZoomSegmentOrigin::Manual,
+            edited: true,
+            start_us: 22_000_000,
+            end_us: 25_000_000,
+            scale: 2.0,
+            target: ZoomTarget::FixedRect {
+                rect: RectPxManifest {
+                    x: 100,
+                    y: 200,
+                    width: 640,
+                    height: 360,
+                },
+            },
+            ease_in: ZoomEase {
+                duration_ms: 250,
+                curve: EasingCurve::CubicOut,
+            },
+            ease_out: ZoomEase {
+                duration_ms: 400,
+                curve: EasingCurve::Spring,
+            },
+        });
+        project.frame.background = FrameBackground::Gradient {
+            angle_deg: 135.0,
+            stops: vec![
+                GradientStop {
+                    offset: 0.0,
+                    color: "#141518".to_string(),
+                },
+                GradientStop {
+                    offset: 1.0,
+                    color: "#222429".to_string(),
+                },
+            ],
+        };
+        project.audio.tracks.mic.denoise_rnnoise = true;
+
+        let val = serde_json::to_value(&project).expect("serialize project");
+        assert_eq!(val["schema_version"], SCHEMA_VERSION);
+        assert_eq!(val["recording_path"], "rec_2026-12-03_2215");
+        assert_eq!(val["edits"][0]["src_in_us"], 1_000_000);
+        assert_eq!(val["edits"][0]["src_out_us"], 15_000_000);
+        assert_eq!(val["cursor"]["renderer"], "vector");
+        assert_eq!(val["zoom"]["auto"]["allow_upscaling"], false);
+        assert_eq!(val["zoom"]["segments"][0]["origin"], "auto");
+        assert_eq!(
+            val["zoom"]["segments"][0]["target"]["kind"],
+            "follow_cursor"
+        );
+        assert_eq!(val["zoom"]["segments"][0]["target"]["dead_zone"], 48.0);
+        assert_eq!(val["zoom"]["segments"][1]["origin"], "manual");
+        assert_eq!(val["zoom"]["segments"][1]["target"]["kind"], "fixed_rect");
+        assert_eq!(val["frame"]["background"]["kind"], "gradient");
+        assert_eq!(val["audio"]["tracks"]["mic"]["denoise_rnnoise"], true);
+        assert_eq!(val["export"]["preset"], "web");
+
+        let tmp =
+            std::env::temp_dir().join(format!("recorder_project_test_{}.json", std::process::id()));
+        project.write_to_file(&tmp).expect("write project");
+        let loaded = ProjectFile::read_from_file(&tmp).expect("read project");
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(loaded, project);
+    }
+
+    #[test]
+    fn project_file_ignores_unknown_future_fields_and_curves() {
+        let json = r#"{
+            "schema_version": 1,
+            "recording_path": "rec_future",
+            "future_top_level": {"nested": [1, 2, 3]},
+            "zoom": {
+                "auto": {
+                    "enabled": true,
+                    "ease_in": { "duration_ms": 300, "curve": "future_bezier_v2" },
+                    "future_flag": true
+                }
+            }
+        }"#;
+        let parsed: ProjectFile = serde_json::from_str(json).expect("forward-compatible parse");
+        assert_eq!(parsed.recording_path, "rec_future");
+        assert_eq!(parsed.zoom.auto.ease_in.curve, EasingCurve::Unknown);
+        assert!(!parsed.zoom.auto.allow_upscaling);
+    }
+
+    #[test]
+    fn replace_untouched_auto_segments_preserves_edited_and_manual() {
+        let mut zoom = ZoomSettings::default();
+        let mk = |id: &str, origin, edited, start_us| ZoomSegment {
+            id: id.to_string(),
+            origin,
+            edited,
+            start_us,
+            end_us: start_us + 1_000_000,
+            scale: 1.5,
+            target: ZoomTarget::FollowCursor { dead_zone: 40.0 },
+            ease_in: ZoomEase::default(),
+            ease_out: ZoomEase::default(),
+        };
+        zoom.segments = vec![
+            mk("auto-untouched", ZoomSegmentOrigin::Auto, false, 1_000_000),
+            mk("auto-edited", ZoomSegmentOrigin::Auto, true, 5_000_000),
+            mk("manual", ZoomSegmentOrigin::Manual, false, 9_000_000),
+        ];
+
+        zoom.replace_untouched_auto_segments(vec![mk(
+            "auto-new",
+            ZoomSegmentOrigin::Auto,
+            false,
+            3_000_000,
+        )]);
+
+        let ids: Vec<&str> = zoom.segments.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["auto-new", "auto-edited", "manual"]);
+    }
+}

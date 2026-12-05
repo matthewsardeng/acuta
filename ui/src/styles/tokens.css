@@ -1,0 +1,153 @@
+:root {
+  color-scheme: dark;
+
+  --grey-950: #0c0c0e;
+  --grey-900: #141416;
+  --grey-850: #1c1c1f;
+  --grey-800: #252529;
+  --grey-700: #36363b;
+  --grey-600: #525258;
+  --grey-500: #717178;
+  --grey-400: #9898a0;
+  --grey-300: #b4b4bc;
+  --grey-200: #e4e4e8;
+  --grey-100: #f4f4f6;
+  --grey-50: #fafafa;
+
+  --surface-fallback: #121214;
+  --surface-glass: rgba(24, 24, 28, 0.78);
+  --surface-glass-elevated: rgba(34, 34, 39, 0.84);
+  --surface-control: rgba(255, 255, 255, 0.05);
+  --surface-control-hover: rgba(255, 255, 255, 0.09);
+  --surface-control-active: rgba(255, 255, 255, 0.14);
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-default: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.24);
+  --glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --glass-blur: blur(20px) saturate(120%);
+
+  --text-primary: #f4f4f6;
+  --text-secondary: #b4b4bc;
+  --text-muted: #9898a0;
+  --text-on-accent: #fafafa;
+
+  --accent-record: #d92626;
+  --accent-record-hover: #c42121;
+  --accent-record-active: #ad1c1c;
+  --accent-record-fg: #f26161;
+  --accent-record-subtle: rgba(217, 38, 38, 0.16);
+  --accent-record-border: rgba(242, 97, 97, 0.42);
+
+  --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system,
+    sans-serif;
+  --font-mono: "Cascadia Mono", ui-monospace, SFMono-Regular, Consolas,
+    monospace;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 15px;
+  --text-lg: 18px;
+  --leading-tight: 1.25;
+  --leading-normal: 1.45;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 9999px;
+
+  --duration-instant: 100ms;
+  --duration-fast: 150ms;
+  --duration-normal: 180ms;
+  --ease-snappy: cubic-bezier(0.2, 0.9, 0.3, 1);
+
+  --focus-ring: 0 0 0 2px var(--grey-950), 0 0 0 4px var(--text-primary);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  min-height: 100%;
+  height: 100%;
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--text-primary);
+  background: var(--surface-fallback);
+  -webkit-font-smoothing: antialiased;
+}
+
+html[data-vibrancy="mica"],
+html[data-vibrancy="mica"] body,
+html[data-vibrancy="mica"] #root,
+html[data-vibrancy="acrylic"],
+html[data-vibrancy="acrylic"] body,
+html[data-vibrancy="acrylic"] #root,
+html[data-view="region"],
+html[data-view="region"] body,
+html[data-view="region"] #root,
+html[data-view="pill"],
+html[data-view="pill"] body,
+html[data-view="pill"] #root {
+  background: transparent;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.glass-surface {
+  background: var(--surface-glass);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--glass-specular);
+  backdrop-filter: var(--glass-blur);
+}
+
+:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-instant: 0.01ms;
+    --duration-fast: 0.01ms;
+    --duration-normal: 0.01ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,580 @@
+import type {
+  AudioProjectSettings,
+  AutoZoomSettings,
+  CursorSettings,
+  EditRange,
+  EditorProjectWorkspace,
+  FrameSettings,
+  ProjectFile,
+  ZoomSegment,
+} from "./ipc";
+
+export const DEFAULT_HISTORY_MAX_DEPTH = 100;
+export const DEFAULT_MERGE_WINDOW_MS = 400;
+export const DEFAULT_AUTOSAVE_DELAY_MS = 600;
+
+export type EditorSelection =
+  | { kind: "clip" }
+  | { kind: "zoom_segment"; id: string }
+  | { kind: "cursor" }
+  | { kind: "frame" }
+  | { kind: "audio" };
+
+export type InspectorPanelKind = EditorSelection["kind"];
+
+export function resolveInspectorPanel(
+  selection: EditorSelection,
+  zoomSegments: readonly ZoomSegment[],
+): InspectorPanelKind {
+  if (selection.kind === "zoom_segment") {
+    return zoomSegments.some((s) => s.id === selection.id)
+      ? "zoom_segment"
+      : "clip";
+  }
+  return selection.kind;
+}
+
+export type AutosaveStatus = "saved" | "dirty" | "saving" | "error";
+
+export interface EditorCommand {
+  readonly label: string;
+  readonly mergeKey?: string;
+  execute(state: ProjectFile): ProjectFile;
+  undo(state: ProjectFile): ProjectFile;
+}
+
+export function cloneProject(project: ProjectFile): ProjectFile {
+  return structuredClone(project);
+}
+
+export function createPatchProjectCommand(
+  label: string,
+  applyFn: (draft: ProjectFile) => void,
+  mergeKey?: string,
+): EditorCommand {
+  let beforeSnapshot: ProjectFile | null = null;
+  let afterSnapshot: ProjectFile | null = null;
+
+  return {
+    label,
+    mergeKey,
+    execute(state: ProjectFile): ProjectFile {
+      if (beforeSnapshot === null) {
+        beforeSnapshot = cloneProject(state);
+      }
+      if (afterSnapshot === null) {
+        const next = cloneProject(state);
+        applyFn(next);
+        afterSnapshot = next;
+      }
+      return cloneProject(afterSnapshot);
+    },
+    undo(_state: ProjectFile): ProjectFile {
+      if (beforeSnapshot === null) {
+        throw new Error(`Cannot undo command '${label}' before executing it`);
+      }
+      return cloneProject(beforeSnapshot);
+    },
+  };
+}
+
+export function updateEditsCommand(
+  label: string,
+  edits: readonly EditRange[],
+  mergeKey?: string,
+): EditorCommand {
+  const normalized = edits
+    .filter((e) => e.src_out_us > e.src_in_us)
+    .map((e) => ({
+      src_in_us: Math.max(0, Math.round(e.src_in_us)),
+      src_out_us: Math.max(1, Math.round(e.src_out_us)),
+    }))
+    .sort((a, b) => a.src_in_us - b.src_in_us);
+
+  return createPatchProjectCommand(
+    label,
+    (draft) => {
+      draft.edits = normalized;
+    },
+    mergeKey,
+  );
+}
+
+export function addZoomSegmentCommand(segment: ZoomSegment): EditorCommand {
+  const copy = structuredClone(segment);
+  return createPatchProjectCommand("Add zoom segment", (draft) => {
+    draft.zoom.segments.push(structuredClone(copy));
+    draft.zoom.segments.sort(
+      (a, b) => a.start_us - b.start_us || a.end_us - b.end_us,
+    );
+  });
+}
+
+export function updateZoomSegmentCommand(
+  id: string,
+  patch: Partial<ZoomSegment>,
+  label = "Update zoom segment",
+  mergeKey?: string,
+): EditorCommand {
+  const patchCopy = structuredClone(patch);
+  return createPatchProjectCommand(
+    label,
+    (draft) => {
+      const idx = draft.zoom.segments.findIndex((s) => s.id === id);
+      if (idx === -1) return;
+      draft.zoom.segments[idx] = {
+        ...draft.zoom.segments[idx],
+        ...structuredClone(patchCopy),
+        edited: true,
+      };
+      draft.zoom.segments.sort(
+        (a, b) => a.start_us - b.start_us || a.end_us - b.end_us,
+      );
+    },
+    mergeKey,
+  );
+}
+
+export function removeZoomSegmentCommand(id: string): EditorCommand {
+  return createPatchProjectCommand("Delete zoom segment", (draft) => {
+    draft.zoom.segments = draft.zoom.segments.filter((s) => s.id !== id);
+  });
+}
+
+export function updateCursorCommand(
+  patch: Partial<CursorSettings>,
+  label = "Update cursor",
+  mergeKey?: string,
+): EditorCommand {
+  const copy = structuredClone(patch);
+  return createPatchProjectCommand(
+    label,
+    (draft) => {
+      draft.cursor = { ...draft.cursor, ...structuredClone(copy) };
+    },
+    mergeKey,
+  );
+}
+
+export function updateFrameCommand(
+  patch: Partial<FrameSettings>,
+  label = "Update frame",
+  mergeKey?: string,
+): EditorCommand {
+  const copy = structuredClone(patch);
+  return createPatchProjectCommand(
+    label,
+    (draft) => {
+      draft.frame = { ...draft.frame, ...structuredClone(copy) };
+    },
+    mergeKey,
+  );
+}
+
+export function updateAudioCommand(
+  patch: (audio: AudioProjectSettings) => void,
+  label = "Update audio",
+  mergeKey?: string,
+): EditorCommand {
+  return createPatchProjectCommand(
+    label,
+    (draft) => {
+      patch(draft.audio);
+    },
+    mergeKey,
+  );
+}
+
+export function updateAutoZoomCommand(
+  patch: Partial<AutoZoomSettings>,
+  label = "Update auto-zoom",
+  mergeKey?: string,
+): EditorCommand {
+  const copy = structuredClone(patch);
+  return createPatchProjectCommand(
+    label,
+    (draft) => {
+      draft.zoom.auto = { ...draft.zoom.auto, ...structuredClone(copy) };
+    },
+    mergeKey,
+  );
+}
+
+export function updateExportCommand(
+  patch: Partial<ProjectFile["export"]>,
+  label = "Update export settings",
+  mergeKey?: string,
+): EditorCommand {
+  const copy = structuredClone(patch);
+  return createPatchProjectCommand(
+    label,
+    (draft) => {
+      draft.export = { ...draft.export, ...structuredClone(copy) };
+    },
+    mergeKey,
+  );
+}
+
+export function mergeRegeneratedAutoSegments(
+  existing: readonly ZoomSegment[],
+  generatedAuto: readonly ZoomSegment[],
+): ZoomSegment[] {
+  const preserved = existing
+    .filter((s) => !(s.origin === "auto" && !s.edited))
+    .map((s) => structuredClone(s));
+  const merged = [
+    ...preserved,
+    ...generatedAuto.map((s) => structuredClone(s)),
+  ];
+  merged.sort(
+    (a, b) =>
+      a.start_us - b.start_us ||
+      a.end_us - b.end_us ||
+      a.id.localeCompare(b.id),
+  );
+  return merged;
+}
+
+export function regenerateAutoZoomCommand(
+  autoPatch: Partial<AutoZoomSettings>,
+  generatedAuto: readonly ZoomSegment[],
+  label = "Regenerate auto-zoom",
+  mergeKey?: string,
+): EditorCommand {
+  const patchCopy = structuredClone(autoPatch);
+  const generatedCopy = generatedAuto.map((s) => structuredClone(s));
+  return createPatchProjectCommand(
+    label,
+    (draft) => {
+      draft.zoom.auto = { ...draft.zoom.auto, ...structuredClone(patchCopy) };
+      draft.zoom.segments = mergeRegeneratedAutoSegments(
+        draft.zoom.segments,
+        generatedCopy,
+      );
+    },
+    mergeKey,
+  );
+}
+
+interface HistoryEntry {
+  command: EditorCommand;
+  timestampMs: number;
+  revisionBefore: number;
+  revisionAfter: number;
+}
+
+export class CommandStack {
+  private past: HistoryEntry[] = [];
+  private future: HistoryEntry[] = [];
+  private revision = 0;
+  private savedRevision = 0;
+  private nextRevisionId = 1;
+
+  constructor(
+    private readonly maxDepth = DEFAULT_HISTORY_MAX_DEPTH,
+    private readonly mergeWindowMs = DEFAULT_MERGE_WINDOW_MS,
+  ) {}
+
+  execute(
+    current: ProjectFile,
+    command: EditorCommand,
+    nowMs = Date.now(),
+  ): ProjectFile {
+    const next = command.execute(current);
+    const top = this.past[this.past.length - 1];
+
+    if (
+      top &&
+      command.mergeKey &&
+      top.command.mergeKey === command.mergeKey &&
+      nowMs - top.timestampMs <= this.mergeWindowMs
+    ) {
+      const mergedRevAfter = this.nextRevisionId++;
+      const originalCmd = top.command;
+      const latestNext = cloneProject(next);
+      top.command = {
+        label: command.label,
+        mergeKey: command.mergeKey,
+        execute: () => cloneProject(latestNext),
+        undo: (s) => originalCmd.undo(s),
+      };
+      top.timestampMs = nowMs;
+      top.revisionAfter = mergedRevAfter;
+      this.revision = mergedRevAfter;
+      this.future = [];
+      return next;
+    }
+
+    const revBefore = this.revision;
+    const revAfter = this.nextRevisionId++;
+    this.past.push({
+      command,
+      timestampMs: nowMs,
+      revisionBefore: revBefore,
+      revisionAfter: revAfter,
+    });
+    if (this.past.length > this.maxDepth) {
+      this.past.shift();
+    }
+    this.revision = revAfter;
+    this.future = [];
+    return next;
+  }
+
+  undo(current: ProjectFile): ProjectFile | null {
+    const entry = this.past.pop();
+    if (!entry) return null;
+    const prev = entry.command.undo(current);
+    this.future.push(entry);
+    this.revision = entry.revisionBefore;
+    return prev;
+  }
+
+  redo(current: ProjectFile): ProjectFile | null {
+    const entry = this.future.pop();
+    if (!entry) return null;
+    const next = entry.command.execute(current);
+    this.past.push(entry);
+    this.revision = entry.revisionAfter;
+    return next;
+  }
+
+  canUndo(): boolean {
+    return this.past.length > 0;
+  }
+
+  canRedo(): boolean {
+    return this.future.length > 0;
+  }
+
+  undoLabel(): string | null {
+    return this.past.length > 0
+      ? this.past[this.past.length - 1].command.label
+      : null;
+  }
+
+  redoLabel(): string | null {
+    return this.future.length > 0
+      ? this.future[this.future.length - 1].command.label
+      : null;
+  }
+
+  depth(): number {
+    return this.past.length;
+  }
+
+  markSaved(): void {
+    this.savedRevision = this.revision;
+  }
+
+  isDirty(): boolean {
+    return this.revision !== this.savedRevision;
+  }
+
+  reset(): void {
+    this.past = [];
+    this.future = [];
+    this.revision = 0;
+    this.savedRevision = 0;
+    this.nextRevisionId = 1;
+  }
+}
+
+export interface TimerAdapter {
+  setTimeout: (cb: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  clearTimeout: (handle: ReturnType<typeof setTimeout>) => void;
+}
+
+const DEFAULT_TIMER: TimerAdapter = {
+  setTimeout: (cb, ms) => globalThis.setTimeout(cb, ms),
+  clearTimeout: (h) => globalThis.clearTimeout(h),
+};
+
+export class DebouncedAutosaver {
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private pending: ProjectFile | null = null;
+  private inFlight = false;
+  private status: AutosaveStatus = "saved";
+  private lastError: string | null = null;
+
+  constructor(
+    private readonly saveFn: (project: ProjectFile) => Promise<void>,
+    private readonly delayMs = DEFAULT_AUTOSAVE_DELAY_MS,
+    private readonly onStatusChange?: (
+      status: AutosaveStatus,
+      error: string | null,
+    ) => void,
+    private readonly timerAdapter: TimerAdapter = DEFAULT_TIMER,
+  ) {}
+
+  getStatus(): AutosaveStatus {
+    return this.status;
+  }
+
+  getLastError(): string | null {
+    return this.lastError;
+  }
+
+  schedule(project: ProjectFile): void {
+    this.pending = cloneProject(project);
+    this.clearTimer();
+    if (!this.inFlight) {
+      this.setStatus("dirty", null);
+    }
+    this.timer = this.timerAdapter.setTimeout(() => {
+      this.timer = null;
+      void this.runSaveLoop();
+    }, this.delayMs);
+  }
+
+  async flushNow(project?: ProjectFile): Promise<void> {
+    if (project) {
+      this.pending = cloneProject(project);
+    }
+    this.clearTimer();
+    if (!this.pending && !this.inFlight) {
+      return;
+    }
+    await this.runSaveLoop();
+  }
+
+  cancel(): void {
+    this.clearTimer();
+    this.pending = null;
+  }
+
+  private clearTimer(): void {
+    if (this.timer !== null) {
+      this.timerAdapter.clearTimeout(this.timer);
+      this.timer = null;
+    }
+  }
+
+  private setStatus(status: AutosaveStatus, error: string | null): void {
+    this.status = status;
+    this.lastError = error;
+    this.onStatusChange?.(status, error);
+  }
+
+  private async runSaveLoop(): Promise<void> {
+    if (this.inFlight) return;
+    this.inFlight = true;
+    try {
+      while (this.pending !== null) {
+        const snapshot = this.pending;
+        this.pending = null;
+        this.setStatus("saving", null);
+        try {
+          await this.saveFn(snapshot);
+          if (this.pending === null) {
+            this.setStatus("saved", null);
+          }
+        } catch (err) {
+          this.setStatus("error", String(err));
+          break;
+        }
+      }
+    } finally {
+      this.inFlight = false;
+    }
+  }
+}
+
+export function totalKeptDurationUs(edits: readonly EditRange[]): number {
+  return edits.reduce(
+    (sum, range) => sum + Math.max(0, range.src_out_us - range.src_in_us),
+    0,
+  );
+}
+
+export function createSyntheticEditorWorkspace(): EditorProjectWorkspace {
+  const durationUs = 15_000_000;
+  return {
+    project_path: "synthetic://projects/rec_demo.project.json",
+    recording_folder: "synthetic://rec_2026-12-05_demo",
+    media_url: null,
+    frame_rate_hint: 60,
+    duration_us: durationUs,
+    click_timestamps_us: [
+      1_500_000, 3_000_000, 6_500_000, 9_200_000, 12_400_000,
+    ],
+    created_new: false,
+    manifest: {
+      schema_version: 1,
+      qpc_freq: 10_000_000,
+      t0_qpc: 1_000_000,
+      segments: [{ start_us: 0, end_us: durationUs }],
+      target: {
+        kind: "display",
+        output_size_px: { width: 2560, height: 1440 },
+      },
+      video: {
+        file: "screen.mp4",
+        codec: "hevc",
+        chroma: "4:2:0",
+        width: 2560,
+        height: 1440,
+        fps_cap: 60,
+        vfr: true,
+        color_space: "bt709_limited",
+        dropped_frames: 0,
+      },
+    },
+    project: {
+      schema_version: 1,
+      recording_path: "synthetic://rec_2026-12-05_demo",
+      edits: [{ src_in_us: 0, src_out_us: durationUs }],
+      cursor: {
+        renderer: "vector",
+        size: 1.0,
+        spring: { stiffness: 676, damping: 52 },
+        idle_hide: { enabled: true, after_ms: 3000, fade_ms: 400 },
+        ripple: { enabled: true, radius: 28, duration_ms: 320, opacity: 0.45 },
+      },
+      zoom: {
+        auto: {
+          enabled: true,
+          triggers: { click: true, focus: true, caret: true },
+          scale: 1.33,
+          hold_ms: 1200,
+          min_gap_ms: 600,
+          ease_in: { duration_ms: 350, curve: "ease_in_out" },
+          ease_out: { duration_ms: 350, curve: "ease_in_out" },
+          allow_upscaling: false,
+        },
+        segments: [
+          {
+            id: "seg-auto-1",
+            origin: "auto",
+            edited: false,
+            start_us: 3_000_000,
+            end_us: 6_500_000,
+            scale: 1.33,
+            target: { kind: "follow_cursor", dead_zone: 48 },
+            ease_in: { duration_ms: 350, curve: "ease_in_out" },
+            ease_out: { duration_ms: 350, curve: "ease_in_out" },
+          },
+        ],
+      },
+      frame: {
+        background: { kind: "solid", color: "#141416" },
+        padding_px: 48,
+        corner_radius_px: 12,
+        shadow: { blur: 32, opacity: 0.45, offset_y: 12 },
+      },
+      audio: {
+        tracks: {
+          system: { volume: 1.0, muted: false },
+          mic: { volume: 1.0, muted: false, denoise_rnnoise: false },
+        },
+      },
+      export: {
+        preset: "web",
+        resolution: { width: 1920, height: 1080 },
+        fps: 60,
+        codec: "h264",
+        quality: 18,
+      },
+    },
+  };
+}

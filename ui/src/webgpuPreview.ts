@@ -1,0 +1,1178 @@
+import {
+  COMPOSITOR_WGSL,
+  MIP_DOWNSAMPLE_WGSL,
+  PRELUDE_WEB_WGSL,
+} from "virtual:recorder-shaders";
+import { VECTOR_CURSOR_VIEWBOX_PX } from "./cursorAtlas";
+import type { FrameBackground } from "./ipc";
+import type { BakedMotionTracks } from "./motionCoreWasm";
+
+interface GpuTextureViewLike {
+  readonly label?: string;
+}
+interface GpuTextureLike {
+  createView(desc?: {
+    baseMipLevel?: number;
+    mipLevelCount?: number;
+  }): GpuTextureViewLike;
+  destroy(): void;
+}
+interface GpuBufferLike {
+  destroy(): void;
+}
+interface GpuPipelineLike {
+  getBindGroupLayout(index: number): unknown;
+}
+interface GpuRenderPassLike {
+  setPipeline(p: GpuPipelineLike): void;
+  setBindGroup(idx: number, bg: unknown): void;
+  draw(vertexCount: number): void;
+  end(): void;
+}
+interface GpuCommandEncoderLike {
+  beginRenderPass(desc: {
+    colorAttachments: Array<{
+      view: GpuTextureViewLike;
+      loadOp: "clear" | "load";
+      storeOp: "store";
+    }>;
+  }): GpuRenderPassLike;
+  finish(): unknown;
+}
+interface GpuDeviceLike {
+  createShaderModule(desc: { code: string }): {
+    getCompilationInfo(): Promise<{
+      messages: Array<{ type: string; message: string }>;
+    }>;
+  };
+  createRenderPipeline(desc: unknown): GpuPipelineLike;
+  createSampler(desc: unknown): unknown;
+  createTexture(desc: unknown): GpuTextureLike;
+  createBuffer(desc: { size: number; usage: number }): GpuBufferLike;
+  createBindGroup(desc: {
+    layout: unknown;
+    entries: Array<{ binding: number; resource: unknown }>;
+  }): unknown;
+  importExternalTexture(desc: { source: VideoFrame }): unknown;
+  createCommandEncoder(): GpuCommandEncoderLike;
+  queue: {
+    writeBuffer(
+      buf: GpuBufferLike,
+      offset: number,
+      data: ArrayBufferView,
+    ): void;
+    writeTexture(
+      destination: { texture: GpuTextureLike; mipLevel?: number },
+      data: ArrayBufferView,
+      dataLayout: { bytesPerRow: number; rowsPerImage?: number },
+      size: [number, number],
+    ): void;
+    submit(cmds: unknown[]): void;
+  };
+}
+interface GpuCanvasContextLike {
+  configure(desc: {
+    device: GpuDeviceLike;
+    format: string;
+    colorSpace?: string;
+    alphaMode?: string;
+  }): void;
+  getCurrentTexture(): GpuTextureLike;
+}
+interface NavigatorGpuLike {
+  requestAdapter(opts?: { powerPreference?: string }): Promise<{
+    requestDevice(): Promise<GpuDeviceLike>;
+  } | null>;
+  getPreferredCanvasFormat(): string;
+}
+
+const GPU_TEX_COPY_DST = 0x02;
+const GPU_TEX_TEXTURE_BINDING = 0x04;
+const GPU_TEX_RENDER_ATTACHMENT = 0x10;
+const GPU_BUF_UNIFORM = 0x40;
+const GPU_BUF_COPY_DST = 0x08;
+
+export const COMPOSITOR_UNIFORMS_BYTE_SIZE = 256;
+export const DEFAULT_RCAS_SHARPNESS = 0.35;
+export const ONE_TO_ONE_EPSILON = 1e-4;
+
+export type UpscaleMode = "catmull_rom" | "fsr1_easu" | "fsr1_easu_rcas";
+
+export type ResamplingRegime =
+  | "downscale_mip_catmull_rom"
+  | "static_one_to_one_point"
+  | "upscale_catmull_rom"
+  | "upscale_fsr1_easu"
+  | "upscale_fsr1_easu_rcas";
+
+export interface CompositorShadowInput {
+  blur: number;
+  opacity: number;
+  offsetY: number;
+}
+
+export interface CompositorCursorInput {
+  srcX: number;
+  srcY: number;
+  baseSizeSrcPx?: number;
+  scale: number;
+  alpha: number;
+  hotspotNormX: number;
+  hotspotNormY: number;
+  uvRect: readonly [number, number, number, number];
+  isPremultiplied?: boolean;
+
+  textureKey?: string;
+  textureWidth?: number;
+  textureHeight?: number;
+  textureRgba?: Uint8Array;
+}
+
+export interface CompositorRippleInput {
+  srcX: number;
+  srcY: number;
+  radiusSrcPx: number;
+  alpha: number;
+}
+
+export interface CompositorFrameParams {
+  zoomScale?: number;
+  centerNormX?: number;
+  centerNormY?: number;
+  paddingPx?: number;
+  cornerRadiusPx?: number;
+  shadow?: CompositorShadowInput;
+  background?: FrameBackground;
+  bgImageDims?: { width: number; height: number; maxMip: number };
+  cursor?: CompositorCursorInput;
+  ripple?: CompositorRippleInput;
+  isStatic?: boolean;
+  upscaleMode?: UpscaleMode;
+  rcasSharpness?: number;
+}
+
+export interface VideoFrameColorSpaceInfo {
+  primaries: string | null;
+  transfer: string | null;
+  matrix: string | null;
+  fullRange: boolean | null;
+}
+
+export function shouldCompensateBt709ExternalTransfer(
+  cs: VideoFrameColorSpaceInfo | null | undefined,
+): boolean {
+  if (!cs || cs.matrix !== "bt709") return false;
+  return cs.transfer !== "srgb" && cs.transfer !== "iec61966-2-1";
+}
+
+export function srgbToLinearChannel(c: number): number {
+  const x = Math.min(1, Math.max(0, c));
+  return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+}
+
+export function parseHexColorLinear(hex: string): [number, number, number] {
+  const s = hex.trim().replace(/^#/, "");
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (s.length === 6) {
+    r = Number.parseInt(s.slice(0, 2), 16);
+    g = Number.parseInt(s.slice(2, 4), 16);
+    b = Number.parseInt(s.slice(4, 6), 16);
+  } else if (s.length === 3) {
+    r = Number.parseInt(s[0], 16) * 17;
+    g = Number.parseInt(s[1], 16) * 17;
+    b = Number.parseInt(s[2], 16) * 17;
+  } else {
+    return [0, 0, 0];
+  }
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) {
+    return [0, 0, 0];
+  }
+  return [
+    srgbToLinearChannel(r / 255),
+    srgbToLinearChannel(g / 255),
+    srgbToLinearChannel(b / 255),
+  ];
+}
+
+export function upscaleModeToFloat(mode: UpscaleMode): number {
+  if (mode === "fsr1_easu_rcas") return 2.0;
+  if (mode === "fsr1_easu") return 1.0;
+  return 0.0;
+}
+
+export function classifyResamplingRegime(
+  sx: number,
+  sy: number,
+  isStatic: boolean,
+  upscaleMode: UpscaleMode,
+  rcasSharpness = DEFAULT_RCAS_SHARPNESS,
+): ResamplingRegime {
+  const isOneToOne =
+    Math.abs(sx - 1.0) < ONE_TO_ONE_EPSILON &&
+    Math.abs(sy - 1.0) < ONE_TO_ONE_EPSILON;
+  if (isStatic && isOneToOne) {
+    return "static_one_to_one_point";
+  }
+  if (Math.min(sx, sy) < 1.0 - ONE_TO_ONE_EPSILON) {
+    if (upscaleMode === "fsr1_easu_rcas" && rcasSharpness > 1e-4) {
+      return "upscale_fsr1_easu_rcas";
+    }
+    if (upscaleMode === "fsr1_easu" || upscaleMode === "fsr1_easu_rcas") {
+      return "upscale_fsr1_easu";
+    }
+    return "upscale_catmull_rom";
+  }
+  return "downscale_mip_catmull_rom";
+}
+
+export function isCameraStaticHold(
+  tracks: Pick<BakedMotionTracks, "durationMs" | "camCx" | "camCy" | "camZoom">,
+  timeUs: number,
+): boolean {
+  const len = Math.min(
+    tracks.durationMs,
+    tracks.camCx.length,
+    tracks.camCy.length,
+    tracks.camZoom.length,
+  );
+  if (len <= 1) return true;
+  const idx = Math.min(len - 1, Math.max(0, Math.floor(timeUs / 1000)));
+  const prev = Math.max(0, idx - 1);
+  const next = Math.min(len - 1, idx + 1);
+  const dz = Math.max(
+    Math.abs(tracks.camZoom[idx] - tracks.camZoom[prev]),
+    Math.abs(tracks.camZoom[next] - tracks.camZoom[idx]),
+  );
+  const dcx = Math.max(
+    Math.abs(tracks.camCx[idx] - tracks.camCx[prev]),
+    Math.abs(tracks.camCx[next] - tracks.camCx[idx]),
+  );
+  const dcy = Math.max(
+    Math.abs(tracks.camCy[idx] - tracks.camCy[prev]),
+    Math.abs(tracks.camCy[next] - tracks.camCy[idx]),
+  );
+  return dz < 1e-5 && dcx < 1e-3 && dcy < 1e-3;
+}
+
+export function computeEffectiveCursorPx(
+  srcW: number,
+  srcH: number,
+  outW: number,
+  outH: number,
+  zoomScale = 1.0,
+  paddingPx = 0,
+  baseSizeSrcPx = VECTOR_CURSOR_VIEWBOX_PX,
+  cursorScale = 1.0,
+): number {
+  const safeSrcW = Math.max(1, srcW);
+  const safeSrcH = Math.max(1, srcH);
+  const safeOutW = Math.max(1, outW);
+  const safeOutH = Math.max(1, outH);
+  const maxPad = Math.max(0, (Math.min(safeOutW, safeOutH) - 2) * 0.5);
+  const pad = Math.min(maxPad, Math.max(0, paddingPx));
+  const availW = Math.max(1, safeOutW - 2 * pad);
+  const availH = Math.max(1, safeOutH - 2 * pad);
+  const fitScale = Math.min(availW / safeSrcW, availH / safeSrcH);
+  const contentW = Math.min(
+    safeOutW,
+    Math.max(1, Math.round(safeSrcW * fitScale)),
+  );
+  const contentH = Math.min(
+    safeOutH,
+    Math.max(1, Math.round(safeSrcH * fitScale)),
+  );
+  const safeZoom = Number.isFinite(zoomScale) ? Math.max(1.0, zoomScale) : 1.0;
+  const sx = safeSrcW / safeZoom / contentW;
+  const sy = safeSrcH / safeZoom / contentH;
+  const srcSize = Math.max(0, baseSizeSrcPx) * Math.max(0, cursorScale);
+  return Math.max(srcSize / Math.max(1e-6, sx), srcSize / Math.max(1e-6, sy));
+}
+
+export function computeCompositorUniforms(
+  srcW: number,
+  srcH: number,
+  outW: number,
+  outH: number,
+  zoomScale = 1.0,
+  centerNormX = 0.5,
+  centerNormY = 0.5,
+  isStatic = true,
+  maxMip = 0,
+  paddingPx = 0,
+  upscaleMode: UpscaleMode = "catmull_rom",
+  rcasSharpness = DEFAULT_RCAS_SHARPNESS,
+  extras?: Pick<
+    CompositorFrameParams,
+    | "cornerRadiusPx"
+    | "shadow"
+    | "background"
+    | "bgImageDims"
+    | "cursor"
+    | "ripple"
+  >,
+): Float32Array {
+  const safeSrcW = Math.max(1, srcW);
+  const safeSrcH = Math.max(1, srcH);
+  const safeOutW = Math.max(1, outW);
+  const safeOutH = Math.max(1, outH);
+
+  const maxPad = Math.max(0, (Math.min(safeOutW, safeOutH) - 2) * 0.5);
+  const pad = Math.min(maxPad, Math.max(0, paddingPx));
+  const availW = Math.max(1, safeOutW - 2 * pad);
+  const availH = Math.max(1, safeOutH - 2 * pad);
+
+  const fitScale = Math.min(availW / safeSrcW, availH / safeSrcH);
+  const contentW = Math.min(
+    safeOutW,
+    Math.max(1, Math.round(safeSrcW * fitScale)),
+  );
+  const contentH = Math.min(
+    safeOutH,
+    Math.max(1, Math.round(safeSrcH * fitScale)),
+  );
+  const contentX = Math.floor((safeOutW - contentW) * 0.5);
+  const contentY = Math.floor((safeOutH - contentH) * 0.5);
+
+  const safeZoom = Number.isFinite(zoomScale) ? Math.max(1.0, zoomScale) : 1.0;
+  const visibleW = safeSrcW / safeZoom;
+  const visibleH = safeSrcH / safeZoom;
+  const sx = visibleW / contentW;
+  const sy = visibleH / contentH;
+
+  const cx = Math.min(1, Math.max(0, centerNormX)) * safeSrcW;
+  const cy = Math.min(1, Math.max(0, centerNormY)) * safeSrcH;
+  const maxCropX = Math.max(0, safeSrcW - visibleW);
+  const maxCropY = Math.max(0, safeSrcH - visibleH);
+  const rawCropX = Math.min(maxCropX, Math.max(0, cx - visibleW * 0.5));
+  const rawCropY = Math.min(maxCropY, Math.max(0, cy - visibleH * 0.5));
+
+  const snapAxis = (raw: number, s: number, maxC: number): number => {
+    if (Math.abs(s - 1.0) < ONE_TO_ONE_EPSILON) {
+      return Math.min(Math.floor(maxC), Math.max(0, Math.round(raw)));
+    }
+    return Math.min(maxC, Math.max(0, Math.round(raw / s) * s));
+  };
+
+  const cropX = isStatic ? snapAxis(rawCropX, sx, maxCropX) : rawCropX;
+  const cropY = isStatic ? snapAxis(rawCropY, sy, maxCropY) : rawCropY;
+
+  const tx = cropX - contentX * sx;
+  const ty = cropY - contentY * sy;
+  const safeSharp = Number.isFinite(rcasSharpness)
+    ? Math.min(1.0, Math.max(0.0, rcasSharpness))
+    : DEFAULT_RCAS_SHARPNESS;
+
+  const cornerRadius = Math.min(
+    Math.min(contentW, contentH) * 0.5,
+    Math.max(0, extras?.cornerRadiusPx ?? 0),
+  );
+  const shadowBlur = Math.max(0, extras?.shadow?.blur ?? 0);
+  const shadowOpacity = Math.min(1, Math.max(0, extras?.shadow?.opacity ?? 0));
+  const shadowOffsetY = Number.isFinite(extras?.shadow?.offsetY)
+    ? (extras?.shadow?.offsetY ?? 0)
+    : 0;
+
+  let bgKind = 0;
+  let bgAngleRad = (135 * Math.PI) / 180;
+  let bgStopCount = 1;
+  const bgStops: Array<[number, number, number, number]> = [
+    [0, 0, 0, 0],
+    [0, 0, 0, 1],
+    [0, 0, 0, 1],
+    [0, 0, 0, 1],
+  ];
+  const bg = extras?.background;
+  if (bg?.kind === "solid") {
+    bgKind = 0;
+    const [r, g, b] = parseHexColorLinear(bg.color);
+    bgStops[0] = [r, g, b, 0];
+  } else if (bg?.kind === "gradient") {
+    bgKind = 1;
+    bgAngleRad = ((bg.angle_deg ?? 135) * Math.PI) / 180;
+    const sorted = [...(bg.stops ?? [])]
+      .sort((a, b) => a.offset - b.offset)
+      .slice(0, 4);
+    bgStopCount = Math.max(1, sorted.length);
+    for (let i = 0; i < sorted.length; i += 1) {
+      const [r, g, b] = parseHexColorLinear(sorted[i].color);
+      const off = Math.min(1, Math.max(0, sorted[i].offset));
+      bgStops[i] = [r, g, b, off];
+    }
+    if (sorted.length === 1) {
+      bgStops[1] = [bgStops[0][0], bgStops[0][1], bgStops[0][2], 1];
+      bgStopCount = 2;
+    }
+  } else if (bg?.kind === "image") {
+    bgKind = extras?.bgImageDims ? 2 : 0;
+    bgStops[0] = [0.007, 0.007, 0.008, 0];
+  }
+
+  const bgImgW = Math.max(1, extras?.bgImageDims?.width ?? 1);
+  const bgImgH = Math.max(1, extras?.bgImageDims?.height ?? 1);
+  const bgMaxMip = Math.max(0, extras?.bgImageDims?.maxMip ?? 0);
+
+  const invSx = 1 / Math.max(1e-6, sx);
+  const invSy = 1 / Math.max(1e-6, sy);
+  let cursorDrawX = 0;
+  let cursorDrawY = 0;
+  let cursorDrawW = 0;
+  let cursorDrawH = 0;
+  let cursorUv: readonly [number, number, number, number] = [0, 0, 1, 1];
+  let cursorAlpha = 0;
+  let cursorPremul = 1;
+  if (extras?.cursor && extras.cursor.alpha > 1e-4) {
+    const c = extras.cursor;
+    const outX = (c.srcX - tx) * invSx;
+    const outY = (c.srcY - ty) * invSy;
+    const basePx = Math.max(0, c.baseSizeSrcPx ?? VECTOR_CURSOR_VIEWBOX_PX);
+    const sizeSrc = basePx * Math.max(0, c.scale);
+    cursorDrawW = sizeSrc * invSx;
+    cursorDrawH = sizeSrc * invSy;
+    cursorDrawX = outX - c.hotspotNormX * cursorDrawW;
+    cursorDrawY = outY - c.hotspotNormY * cursorDrawH;
+    cursorUv = c.uvRect;
+    cursorAlpha = Math.min(1, Math.max(0, c.alpha));
+    cursorPremul = c.isPremultiplied === false ? 0 : 1;
+  }
+
+  let rippleOutX = 0;
+  let rippleOutY = 0;
+  let rippleRadiusOut = 0;
+  let rippleAlpha = 0;
+  if (extras?.ripple && extras.ripple.alpha > 1e-4) {
+    rippleOutX = (extras.ripple.srcX - tx) * invSx;
+    rippleOutY = (extras.ripple.srcY - ty) * invSy;
+    rippleRadiusOut =
+      Math.max(0, extras.ripple.radiusSrcPx) * 0.5 * (invSx + invSy);
+    rippleAlpha = Math.min(1, Math.max(0, extras.ripple.alpha));
+  }
+
+  return new Float32Array([
+    safeSrcW,
+    safeSrcH,
+    safeOutW,
+    safeOutH,
+
+    contentX,
+    contentY,
+    contentW,
+    contentH,
+
+    sx,
+    0.0,
+    tx,
+    sx,
+
+    0.0,
+    sy,
+    ty,
+    sy,
+
+    isStatic ? 1.0 : 0.0,
+    Math.max(0, maxMip),
+    upscaleModeToFloat(upscaleMode),
+    safeSharp,
+
+    cornerRadius,
+    shadowBlur,
+    shadowOpacity,
+    shadowOffsetY,
+
+    bgKind,
+    bgAngleRad,
+    bgStopCount,
+    bgMaxMip,
+
+    bgImgW,
+    bgImgH,
+    0.0,
+    0.0,
+
+    bgStops[0][0],
+    bgStops[0][1],
+    bgStops[0][2],
+    bgStops[0][3],
+    bgStops[1][0],
+    bgStops[1][1],
+    bgStops[1][2],
+    bgStops[1][3],
+    bgStops[2][0],
+    bgStops[2][1],
+    bgStops[2][2],
+    bgStops[2][3],
+    bgStops[3][0],
+    bgStops[3][1],
+    bgStops[3][2],
+    bgStops[3][3],
+
+    cursorDrawX,
+    cursorDrawY,
+    cursorDrawW,
+    cursorDrawH,
+
+    cursorUv[0],
+    cursorUv[1],
+    cursorUv[2],
+    cursorUv[3],
+
+    cursorAlpha,
+    cursorPremul,
+    0.0,
+    0.0,
+
+    rippleOutX,
+    rippleOutY,
+    rippleRadiusOut,
+    rippleAlpha,
+  ]);
+}
+
+export function isWebGpuAvailable(): boolean {
+  return (
+    typeof navigator !== "undefined" &&
+    Boolean((navigator as unknown as { gpu?: NavigatorGpuLike }).gpu)
+  );
+}
+
+export class WebGpuPreviewRenderer {
+  private device: GpuDeviceLike;
+  private context: GpuCanvasContextLike;
+  private pass0Pipe: GpuPipelineLike;
+  private pass0Bt709Pipe: GpuPipelineLike;
+  private mipPipe: GpuPipelineLike;
+  private compPipe: GpuPipelineLike;
+  private compLinearPipe: GpuPipelineLike;
+  private rcasPipe: GpuPipelineLike;
+  private linearSampler: unknown;
+  private uniformBuf: GpuBufferLike;
+
+  private workingTex: GpuTextureLike | null = null;
+  private workingW = 0;
+  private workingH = 0;
+  private mipCount = 1;
+
+  private rcasTex: GpuTextureLike | null = null;
+  private rcasW = 0;
+  private rcasH = 0;
+
+  private defaultBgTex: GpuTextureLike;
+  private bgImageTex: GpuTextureLike | null = null;
+  private bgImageW = 0;
+  private bgImageH = 0;
+  private bgImageMipCount = 1;
+  private bgImageKey: string | null = null;
+
+  private defaultCursorTex: GpuTextureLike;
+  private cursorTex: GpuTextureLike | null = null;
+  private cursorTexKey: string | null = null;
+
+  public lastColorSpace: VideoFrameColorSpaceInfo | null = null;
+  public missingTransferFlagged = false;
+
+  private constructor(
+    device: GpuDeviceLike,
+    context: GpuCanvasContextLike,
+    pass0Pipe: GpuPipelineLike,
+    pass0Bt709Pipe: GpuPipelineLike,
+    mipPipe: GpuPipelineLike,
+    compPipe: GpuPipelineLike,
+    compLinearPipe: GpuPipelineLike,
+    rcasPipe: GpuPipelineLike,
+    linearSampler: unknown,
+    uniformBuf: GpuBufferLike,
+    defaultBgTex: GpuTextureLike,
+    defaultCursorTex: GpuTextureLike,
+  ) {
+    this.device = device;
+    this.context = context;
+    this.pass0Pipe = pass0Pipe;
+    this.pass0Bt709Pipe = pass0Bt709Pipe;
+    this.mipPipe = mipPipe;
+    this.compPipe = compPipe;
+    this.compLinearPipe = compLinearPipe;
+    this.rcasPipe = rcasPipe;
+    this.linearSampler = linearSampler;
+    this.uniformBuf = uniformBuf;
+    this.defaultBgTex = defaultBgTex;
+    this.defaultCursorTex = defaultCursorTex;
+  }
+
+  static async create(
+    canvas: HTMLCanvasElement,
+  ): Promise<WebGpuPreviewRenderer> {
+    const gpu = (navigator as unknown as { gpu?: NavigatorGpuLike }).gpu;
+    if (!gpu) {
+      throw new Error("WebGPU is not available in this browser");
+    }
+    const adapter = await gpu.requestAdapter({
+      powerPreference: "high-performance",
+    });
+    if (!adapter) {
+      throw new Error("Failed to acquire WebGPU adapter");
+    }
+    const device = await adapter.requestDevice();
+    const context = canvas.getContext(
+      "webgpu",
+    ) as unknown as GpuCanvasContextLike | null;
+    if (!context) {
+      throw new Error("Failed to create WebGPU canvas context");
+    }
+
+    const canvasFormat = gpu.getPreferredCanvasFormat();
+    context.configure({
+      device,
+      format: canvasFormat,
+      colorSpace: "srgb",
+      alphaMode: "opaque",
+    });
+
+    const pass0Mod = device.createShaderModule({ code: PRELUDE_WEB_WGSL });
+    const mipMod = device.createShaderModule({ code: MIP_DOWNSAMPLE_WGSL });
+    const compMod = device.createShaderModule({ code: COMPOSITOR_WGSL });
+
+    for (const [label, mod] of [
+      ["prelude_web.wgsl", pass0Mod],
+      ["mip_downsample", mipMod],
+      ["compositor.wgsl", compMod],
+    ] as const) {
+      const info = await mod.getCompilationInfo();
+      const errs = info.messages.filter((m) => m.type === "error");
+      if (errs.length > 0) {
+        throw new Error(
+          `${label} WGSL error: ${errs.map((e) => e.message).join("; ")}`,
+        );
+      }
+    }
+
+    const pass0Pipe = device.createRenderPipeline({
+      layout: "auto",
+      vertex: { module: pass0Mod, entryPoint: "vs_fullscreen" },
+      fragment: {
+        module: pass0Mod,
+        entryPoint: "fs_pass0_web",
+        targets: [{ format: "rgba16float" }],
+      },
+    });
+
+    const pass0Bt709Pipe = device.createRenderPipeline({
+      layout: "auto",
+      vertex: { module: pass0Mod, entryPoint: "vs_fullscreen" },
+      fragment: {
+        module: pass0Mod,
+        entryPoint: "fs_pass0_web_bt709",
+        targets: [{ format: "rgba16float" }],
+      },
+    });
+
+    const mipPipe = device.createRenderPipeline({
+      layout: "auto",
+      vertex: { module: mipMod, entryPoint: "vs_mip" },
+      fragment: {
+        module: mipMod,
+        entryPoint: "fs_mip",
+        targets: [{ format: "rgba16float" }],
+      },
+    });
+
+    const compPipe = device.createRenderPipeline({
+      layout: "auto",
+      vertex: { module: compMod, entryPoint: "vs_compositor" },
+      fragment: {
+        module: compMod,
+        entryPoint: "fs_compositor",
+        targets: [{ format: canvasFormat }],
+      },
+    });
+
+    const compLinearPipe = device.createRenderPipeline({
+      layout: "auto",
+      vertex: { module: compMod, entryPoint: "vs_compositor" },
+      fragment: {
+        module: compMod,
+        entryPoint: "fs_compositor_linear",
+        targets: [{ format: "rgba16float" }],
+      },
+    });
+
+    const rcasPipe = device.createRenderPipeline({
+      layout: "auto",
+      vertex: { module: compMod, entryPoint: "vs_compositor" },
+      fragment: {
+        module: compMod,
+        entryPoint: "fs_rcas",
+        targets: [{ format: canvasFormat }],
+      },
+    });
+
+    const linearSampler = device.createSampler({
+      magFilter: "linear",
+      minFilter: "linear",
+      mipmapFilter: "linear",
+      addressModeU: "clamp-to-edge",
+      addressModeV: "clamp-to-edge",
+    });
+
+    const uniformBuf = device.createBuffer({
+      size: COMPOSITOR_UNIFORMS_BYTE_SIZE,
+      usage: GPU_BUF_UNIFORM | GPU_BUF_COPY_DST,
+    });
+
+    const defaultBgTex = device.createTexture({
+      size: [1, 1],
+      mipLevelCount: 1,
+      format: "rgba16float",
+      usage: GPU_TEX_TEXTURE_BINDING | GPU_TEX_COPY_DST,
+    });
+    device.queue.writeTexture(
+      { texture: defaultBgTex },
+      new Uint16Array([0, 0, 0, 0x3c00]),
+      { bytesPerRow: 8, rowsPerImage: 1 },
+      [1, 1],
+    );
+
+    const defaultCursorTex = device.createTexture({
+      size: [1, 1],
+      mipLevelCount: 1,
+      format: "rgba8unorm",
+      usage: GPU_TEX_TEXTURE_BINDING | GPU_TEX_COPY_DST,
+    });
+    device.queue.writeTexture(
+      { texture: defaultCursorTex },
+      new Uint8Array([0, 0, 0, 0]),
+      { bytesPerRow: 4, rowsPerImage: 1 },
+      [1, 1],
+    );
+
+    return new WebGpuPreviewRenderer(
+      device,
+      context,
+      pass0Pipe,
+      pass0Bt709Pipe,
+      mipPipe,
+      compPipe,
+      compLinearPipe,
+      rcasPipe,
+      linearSampler,
+      uniformBuf,
+      defaultBgTex,
+      defaultCursorTex,
+    );
+  }
+
+  setBackgroundImage(
+    key: string,
+    width: number,
+    height: number,
+    rgbaSrgb: Uint8Array,
+  ): void {
+    if (this.bgImageKey === key && this.bgImageTex) return;
+    const w = Math.max(1, Math.floor(width));
+    const h = Math.max(1, Math.floor(height));
+    const staging = this.device.createTexture({
+      size: [w, h],
+      mipLevelCount: 1,
+      format: "rgba8unorm-srgb",
+      usage: GPU_TEX_TEXTURE_BINDING | GPU_TEX_COPY_DST,
+    });
+    this.device.queue.writeTexture(
+      { texture: staging },
+      rgbaSrgb,
+      { bytesPerRow: w * 4, rowsPerImage: h },
+      [w, h],
+    );
+
+    this.bgImageTex?.destroy();
+    const mips = Math.floor(Math.log2(Math.max(w, h))) + 1;
+    const target = this.device.createTexture({
+      size: [w, h],
+      mipLevelCount: mips,
+      format: "rgba16float",
+      usage: GPU_TEX_RENDER_ATTACHMENT | GPU_TEX_TEXTURE_BINDING,
+    });
+
+    const enc = this.device.createCommandEncoder();
+
+    {
+      const bg0 = this.device.createBindGroup({
+        layout: this.mipPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: staging.createView() },
+          { binding: 1, resource: this.linearSampler },
+        ],
+      });
+      const p = enc.beginRenderPass({
+        colorAttachments: [
+          {
+            view: target.createView({ baseMipLevel: 0, mipLevelCount: 1 }),
+            loadOp: "clear",
+            storeOp: "store",
+          },
+        ],
+      });
+      p.setPipeline(this.mipPipe);
+      p.setBindGroup(0, bg0);
+      p.draw(3);
+      p.end();
+    }
+
+    for (let lvl = 1; lvl < mips; lvl += 1) {
+      const bgm = this.device.createBindGroup({
+        layout: this.mipPipe.getBindGroupLayout(0),
+        entries: [
+          {
+            binding: 0,
+            resource: target.createView({
+              baseMipLevel: lvl - 1,
+              mipLevelCount: 1,
+            }),
+          },
+          { binding: 1, resource: this.linearSampler },
+        ],
+      });
+      const pm = enc.beginRenderPass({
+        colorAttachments: [
+          {
+            view: target.createView({ baseMipLevel: lvl, mipLevelCount: 1 }),
+            loadOp: "clear",
+            storeOp: "store",
+          },
+        ],
+      });
+      pm.setPipeline(this.mipPipe);
+      pm.setBindGroup(0, bgm);
+      pm.draw(3);
+      pm.end();
+    }
+    this.device.queue.submit([enc.finish()]);
+    staging.destroy();
+
+    this.bgImageTex = target;
+    this.bgImageW = w;
+    this.bgImageH = h;
+    this.bgImageMipCount = mips;
+    this.bgImageKey = key;
+  }
+
+  clearBackgroundImage(): void {
+    this.bgImageTex?.destroy();
+    this.bgImageTex = null;
+    this.bgImageW = 0;
+    this.bgImageH = 0;
+    this.bgImageMipCount = 1;
+    this.bgImageKey = null;
+  }
+
+  private ensureCursorTexture(
+    key: string,
+    width: number,
+    height: number,
+    rgba: Uint8Array,
+  ): void {
+    if (this.cursorTexKey === key && this.cursorTex) return;
+    const w = Math.max(1, Math.floor(width));
+    const h = Math.max(1, Math.floor(height));
+    this.cursorTex?.destroy();
+    const tex = this.device.createTexture({
+      size: [w, h],
+      mipLevelCount: 1,
+      format: "rgba8unorm",
+      usage: GPU_TEX_TEXTURE_BINDING | GPU_TEX_COPY_DST,
+    });
+    this.device.queue.writeTexture(
+      { texture: tex },
+      rgba,
+      { bytesPerRow: w * 4, rowsPerImage: h },
+      [w, h],
+    );
+    this.cursorTex = tex;
+    this.cursorTexKey = key;
+  }
+
+  private ensureWorkingTexture(width: number, height: number): void {
+    if (
+      this.workingTex &&
+      this.workingW === width &&
+      this.workingH === height
+    ) {
+      return;
+    }
+    this.workingTex?.destroy();
+    this.workingW = width;
+    this.workingH = height;
+    this.mipCount = Math.floor(Math.log2(Math.max(width, height))) + 1;
+    this.workingTex = this.device.createTexture({
+      size: [width, height],
+      mipLevelCount: this.mipCount,
+      format: "rgba16float",
+      usage: GPU_TEX_RENDER_ATTACHMENT | GPU_TEX_TEXTURE_BINDING,
+    });
+  }
+
+  private ensureRcasTexture(width: number, height: number): GpuTextureLike {
+    if (this.rcasTex && this.rcasW === width && this.rcasH === height) {
+      return this.rcasTex;
+    }
+    this.rcasTex?.destroy();
+    this.rcasW = width;
+    this.rcasH = height;
+    this.rcasTex = this.device.createTexture({
+      size: [width, height],
+      mipLevelCount: 1,
+      format: "rgba16float",
+      usage: GPU_TEX_RENDER_ATTACHMENT | GPU_TEX_TEXTURE_BINDING,
+    });
+    return this.rcasTex;
+  }
+
+  renderVideoFrame(
+    frame: VideoFrame,
+    outWidth: number,
+    outHeight: number,
+    params: CompositorFrameParams = {},
+  ): void {
+    const srcW = Math.max(1, frame.displayWidth || frame.codedWidth);
+    const srcH = Math.max(1, frame.displayHeight || frame.codedHeight);
+    this.ensureWorkingTexture(srcW, srcH);
+
+    const cs = frame.colorSpace;
+    if (cs) {
+      this.lastColorSpace = {
+        primaries: cs.primaries ?? null,
+        transfer: cs.transfer ?? null,
+        matrix: cs.matrix ?? null,
+        fullRange: cs.fullRange ?? null,
+      };
+      if (cs.transfer === null) {
+        this.missingTransferFlagged = true;
+      }
+    }
+
+    if (
+      params.cursor?.textureKey &&
+      params.cursor.textureRgba &&
+      params.cursor.textureWidth &&
+      params.cursor.textureHeight
+    ) {
+      this.ensureCursorTexture(
+        params.cursor.textureKey,
+        params.cursor.textureWidth,
+        params.cursor.textureHeight,
+        params.cursor.textureRgba,
+      );
+    }
+
+    const bgImageDims =
+      this.bgImageTex && this.bgImageW > 0 && this.bgImageH > 0
+        ? {
+            width: this.bgImageW,
+            height: this.bgImageH,
+            maxMip: Math.max(0, this.bgImageMipCount - 1),
+          }
+        : params.bgImageDims;
+
+    const upscaleMode: UpscaleMode = params.upscaleMode ?? "catmull_rom";
+    const rcasSharpness = params.rcasSharpness ?? DEFAULT_RCAS_SHARPNESS;
+    const isStatic = params.isStatic ?? true;
+    const uniforms = computeCompositorUniforms(
+      srcW,
+      srcH,
+      outWidth,
+      outHeight,
+      params.zoomScale ?? 1.0,
+      params.centerNormX ?? 0.5,
+      params.centerNormY ?? 0.5,
+      isStatic,
+      this.mipCount - 1,
+      params.paddingPx ?? 0,
+      upscaleMode,
+      rcasSharpness,
+      {
+        cornerRadiusPx: params.cornerRadiusPx,
+        shadow: params.shadow,
+        background: params.background,
+        bgImageDims,
+        cursor: params.cursor,
+        ripple: params.ripple,
+      },
+    );
+    this.device.queue.writeBuffer(this.uniformBuf, 0, uniforms);
+
+    const workingTex = this.workingTex;
+    if (!workingTex) return;
+
+    const enc = this.device.createCommandEncoder();
+
+    const activePass0Pipe = shouldCompensateBt709ExternalTransfer(
+      this.lastColorSpace,
+    )
+      ? this.pass0Bt709Pipe
+      : this.pass0Pipe;
+    const extTex = this.device.importExternalTexture({ source: frame });
+    const bg0 = this.device.createBindGroup({
+      layout: activePass0Pipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: extTex },
+        { binding: 1, resource: this.linearSampler },
+      ],
+    });
+    const p0 = enc.beginRenderPass({
+      colorAttachments: [
+        {
+          view: workingTex.createView({ baseMipLevel: 0, mipLevelCount: 1 }),
+          loadOp: "clear",
+          storeOp: "store",
+        },
+      ],
+    });
+    p0.setPipeline(activePass0Pipe);
+    p0.setBindGroup(0, bg0);
+    p0.draw(3);
+    p0.end();
+
+    const sx = uniforms[11];
+    const sy = uniforms[15];
+    const maxRatio = Math.max(sx, sy);
+    if (maxRatio > 1.0 + ONE_TO_ONE_EPSILON) {
+      const neededMips = Math.min(
+        this.mipCount,
+        Math.max(1, Math.floor(Math.log2(maxRatio)) + 2),
+      );
+      for (let level = 1; level < neededMips; level += 1) {
+        const bgMip = this.device.createBindGroup({
+          layout: this.mipPipe.getBindGroupLayout(0),
+          entries: [
+            {
+              binding: 0,
+              resource: workingTex.createView({
+                baseMipLevel: level - 1,
+                mipLevelCount: 1,
+              }),
+            },
+            { binding: 1, resource: this.linearSampler },
+          ],
+        });
+        const pm = enc.beginRenderPass({
+          colorAttachments: [
+            {
+              view: workingTex.createView({
+                baseMipLevel: level,
+                mipLevelCount: 1,
+              }),
+              loadOp: "clear",
+              storeOp: "store",
+            },
+          ],
+        });
+        pm.setPipeline(this.mipPipe);
+        pm.setBindGroup(0, bgMip);
+        pm.draw(3);
+        pm.end();
+      }
+    }
+
+    const activeBgTex = this.bgImageTex ?? this.defaultBgTex;
+    const activeCursorTex = this.cursorTex ?? this.defaultCursorTex;
+
+    const regime = classifyResamplingRegime(
+      sx,
+      sy,
+      isStatic,
+      upscaleMode,
+      rcasSharpness,
+    );
+
+    if (regime === "upscale_fsr1_easu_rcas") {
+      const rcasTex = this.ensureRcasTexture(
+        Math.max(1, outWidth),
+        Math.max(1, outHeight),
+      );
+      const compBg = this.device.createBindGroup({
+        layout: this.compLinearPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: workingTex.createView() },
+          { binding: 1, resource: this.linearSampler },
+          { binding: 2, resource: { buffer: this.uniformBuf } },
+        ],
+      });
+      const pc = enc.beginRenderPass({
+        colorAttachments: [
+          {
+            view: rcasTex.createView(),
+            loadOp: "clear",
+            storeOp: "store",
+          },
+        ],
+      });
+      pc.setPipeline(this.compLinearPipe);
+      pc.setBindGroup(0, compBg);
+      pc.draw(3);
+      pc.end();
+
+      const rcasBg = this.device.createBindGroup({
+        layout: this.rcasPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: rcasTex.createView() },
+          { binding: 1, resource: this.linearSampler },
+          { binding: 2, resource: { buffer: this.uniformBuf } },
+          { binding: 3, resource: activeBgTex.createView() },
+          { binding: 4, resource: activeCursorTex.createView() },
+        ],
+      });
+      const pr = enc.beginRenderPass({
+        colorAttachments: [
+          {
+            view: this.context.getCurrentTexture().createView(),
+            loadOp: "clear",
+            storeOp: "store",
+          },
+        ],
+      });
+      pr.setPipeline(this.rcasPipe);
+      pr.setBindGroup(0, rcasBg);
+      pr.draw(3);
+      pr.end();
+    } else {
+      const compBg = this.device.createBindGroup({
+        layout: this.compPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: workingTex.createView() },
+          { binding: 1, resource: this.linearSampler },
+          { binding: 2, resource: { buffer: this.uniformBuf } },
+          { binding: 3, resource: activeBgTex.createView() },
+          { binding: 4, resource: activeCursorTex.createView() },
+        ],
+      });
+      const pc = enc.beginRenderPass({
+        colorAttachments: [
+          {
+            view: this.context.getCurrentTexture().createView(),
+            loadOp: "clear",
+            storeOp: "store",
+          },
+        ],
+      });
+      pc.setPipeline(this.compPipe);
+      pc.setBindGroup(0, compBg);
+      pc.draw(3);
+      pc.end();
+    }
+
+    this.device.queue.submit([enc.finish()]);
+  }
+
+  destroy(): void {
+    this.workingTex?.destroy();
+    this.workingTex = null;
+    this.rcasTex?.destroy();
+    this.rcasTex = null;
+    this.bgImageTex?.destroy();
+    this.bgImageTex = null;
+    this.defaultBgTex.destroy();
+    this.cursorTex?.destroy();
+    this.cursorTex = null;
+    this.defaultCursorTex.destroy();
+    this.uniformBuf.destroy();
+  }
+}
