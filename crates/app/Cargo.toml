@@ -1,0 +1,45 @@
+[package]
+name = "recorder-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "recorder_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+capture-win = { path = "../capture-win" }
+encode = { path = "../encode" }
+export = { path = "../export" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-updater = "2"
+telemetry-format = { path = "../telemetry-format" }
+telemetry-win = { path = "../telemetry-win" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+window-vibrancy = "0.8"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+] }
+
+[lints]
+workspace = true

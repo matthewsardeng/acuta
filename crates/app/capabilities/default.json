@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default minimal capabilities for Recorder",
+  "windows": ["main", "region-overlay", "recording-pill", "editor", "debug-viewer"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "updater:default"
+  ]
+}

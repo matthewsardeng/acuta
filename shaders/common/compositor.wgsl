@@ -1,0 +1,558 @@
+struct CompositorUniforms {
+
+    dims: vec4<f32>,
+
+    content_rect: vec4<f32>,
+
+    xform_row0: vec4<f32>,
+
+    xform_row1: vec4<f32>,
+
+    flags: vec4<f32>,
+
+    frame_style: vec4<f32>,
+
+    bg_params: vec4<f32>,
+
+    bg_img_dims: vec4<f32>,
+
+    bg_stop0: vec4<f32>,
+    bg_stop1: vec4<f32>,
+    bg_stop2: vec4<f32>,
+    bg_stop3: vec4<f32>,
+
+    cursor_rect: vec4<f32>,
+
+    cursor_uv: vec4<f32>,
+
+    cursor_style: vec4<f32>,
+
+    ripple_params: vec4<f32>,
+};
+
+@group(0) @binding(0) var src_tex: texture_2d<f32>;
+@group(0) @binding(1) var linear_sampler: sampler;
+@group(0) @binding(2) var<uniform> u: CompositorUniforms;
+@group(0) @binding(3) var bg_tex: texture_2d<f32>;
+@group(0) @binding(4) var cursor_tex: texture_2d<f32>;
+
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_compositor(@builtin(vertex_index) idx: u32) -> VsOut {
+    var positions = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(3.0, -1.0),
+        vec2<f32>(-1.0, 3.0),
+    );
+    let p = positions[idx];
+    var out: VsOut;
+    out.pos = vec4<f32>(p, 0.0, 1.0);
+    out.uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    return out;
+}
+
+fn catmull_rom_weights(t: f32) -> vec4<f32> {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    return vec4<f32>(
+        -0.5 * t3 + t2 - 0.5 * t,
+        1.5 * t3 - 2.5 * t2 + 1.0,
+        -1.5 * t3 + 2.0 * t2 + 0.5 * t,
+        0.5 * t3 - 0.5 * t2,
+    );
+}
+
+fn sample_catmull_rom_16tap(uv: vec2<f32>, mip_level: f32) -> vec4<f32> {
+    let mip_i = i32(mip_level);
+    let tex_size = max(vec2<f32>(textureDimensions(src_tex, mip_i)), vec2<f32>(1.0));
+    let inv_size = 1.0 / tex_size;
+    let half_texel = 0.5 * inv_size;
+    let coord = uv * tex_size - 0.5;
+    let base = floor(coord);
+    let f = coord - base;
+
+    let wx = catmull_rom_weights(f.x);
+    let wy = catmull_rom_weights(f.y);
+
+    var acc = vec4<f32>(0.0);
+    for (var j: i32 = -1; j <= 2; j = j + 1) {
+        let vy = wy[j + 1];
+        let py = clamp((base.y + f32(j) + 0.5) * inv_size.y, half_texel.y, 1.0 - half_texel.y);
+        var row = vec4<f32>(0.0);
+        for (var i: i32 = -1; i <= 2; i = i + 1) {
+            let px = clamp((base.x + f32(i) + 0.5) * inv_size.x, half_texel.x, 1.0 - half_texel.x);
+            row = row + textureSampleLevel(src_tex, linear_sampler, vec2<f32>(px, py), mip_level) * wx[i + 1];
+        }
+        acc = acc + row * vy;
+    }
+    return max(acc, vec4<f32>(0.0));
+}
+
+fn load_src_clamped(coord: vec2<i32>, max_coord: vec2<i32>) -> vec3<f32> {
+    let c = clamp(coord, vec2<i32>(0, 0), max_coord);
+    return textureLoad(src_tex, c, 0).rgb;
+}
+
+fn fsr_luma(rgb: vec3<f32>) -> f32 {
+    return dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
+struct EasuDirAccum {
+    dir: vec2<f32>,
+    len: f32,
+};
+
+fn fsr_easu_set(
+    prev: EasuDirAccum,
+    w: f32,
+    luma_a: f32,
+    luma_b: f32,
+    luma_c: f32,
+    luma_d: f32,
+    luma_e: f32,
+) -> EasuDirAccum {
+    let dc = luma_d - luma_c;
+    let cb = luma_c - luma_b;
+    let len_x_denom = max(abs(dc), abs(cb));
+    let dir_x = luma_d - luma_b;
+    let len_x_norm = clamp(abs(dir_x) / max(len_x_denom, 1e-5), 0.0, 1.0);
+    let len_x = len_x_norm * len_x_norm;
+
+    let ec = luma_e - luma_c;
+    let ca = luma_c - luma_a;
+    let len_y_denom = max(abs(ec), abs(ca));
+    let dir_y = luma_e - luma_a;
+    let len_y_norm = clamp(abs(dir_y) / max(len_y_denom, 1e-5), 0.0, 1.0);
+    let len_y = len_y_norm * len_y_norm;
+
+    var out: EasuDirAccum;
+    out.dir = prev.dir + vec2<f32>(dir_x, dir_y) * w;
+    out.len = prev.len + (len_x + len_y) * 0.5 * w;
+    return out;
+}
+
+struct EasuTapAccum {
+    color: vec3<f32>,
+    weight: f32,
+};
+
+fn fsr_easu_tap(
+    acc: EasuTapAccum,
+    off: vec2<f32>,
+    dir: vec2<f32>,
+    len2: vec2<f32>,
+    lob: f32,
+    clmp: f32,
+    c: vec3<f32>,
+) -> EasuTapAccum {
+    let vx = off.x * dir.x + off.y * dir.y;
+    let vy = off.x * (-dir.y) + off.y * dir.x;
+    let sx = vx * len2.x;
+    let sy = vy * len2.y;
+    let d2 = min(sx * sx + sy * sy, clmp);
+    var wb = (2.0 / 5.0) * d2 - 1.0;
+    var wa = lob * d2 - 1.0;
+    wb = wb * wb;
+    wa = wa * wa;
+    wb = (25.0 / 16.0) * wb - (25.0 / 16.0 - 1.0);
+    let w = wb * wa;
+
+    var out: EasuTapAccum;
+    out.color = acc.color + c * w;
+    out.weight = acc.weight + w;
+    return out;
+}
+
+fn sample_fsr1_easu(src_pos: vec2<f32>) -> vec4<f32> {
+    let max_coord = max(vec2<i32>(textureDimensions(src_tex, 0)) - vec2<i32>(1, 1), vec2<i32>(0, 0));
+    let pp = src_pos - 0.5;
+    let fp = floor(pp);
+    let f = pp - fp;
+    let base = vec2<i32>(fp);
+
+    let cb = load_src_clamped(base + vec2<i32>(0, -1), max_coord);
+    let cc = load_src_clamped(base + vec2<i32>(1, -1), max_coord);
+    let ce = load_src_clamped(base + vec2<i32>(-1, 0), max_coord);
+    let cf = load_src_clamped(base + vec2<i32>(0, 0), max_coord);
+    let cg = load_src_clamped(base + vec2<i32>(1, 0), max_coord);
+    let ch = load_src_clamped(base + vec2<i32>(2, 0), max_coord);
+    let ci = load_src_clamped(base + vec2<i32>(-1, 1), max_coord);
+    let cj = load_src_clamped(base + vec2<i32>(0, 1), max_coord);
+    let ck = load_src_clamped(base + vec2<i32>(1, 1), max_coord);
+    let cl = load_src_clamped(base + vec2<i32>(2, 1), max_coord);
+    let cn = load_src_clamped(base + vec2<i32>(0, 2), max_coord);
+    let co = load_src_clamped(base + vec2<i32>(1, 2), max_coord);
+
+    let lb = fsr_luma(cb);
+    let lc = fsr_luma(cc);
+    let le = fsr_luma(ce);
+    let lf = fsr_luma(cf);
+    let lg = fsr_luma(cg);
+    let lh = fsr_luma(ch);
+    let li = fsr_luma(ci);
+    let lj = fsr_luma(cj);
+    let lk = fsr_luma(ck);
+    let ll = fsr_luma(cl);
+    let ln = fsr_luma(cn);
+    let lo = fsr_luma(co);
+
+    var d_acc = EasuDirAccum(vec2<f32>(0.0, 0.0), 0.0);
+    d_acc = fsr_easu_set(d_acc, (1.0 - f.x) * (1.0 - f.y), lb, le, lf, lg, lj);
+    d_acc = fsr_easu_set(d_acc, f.x * (1.0 - f.y), lc, lf, lg, lh, lk);
+    d_acc = fsr_easu_set(d_acc, (1.0 - f.x) * f.y, lf, li, lj, lk, ln);
+    d_acc = fsr_easu_set(d_acc, f.x * f.y, lg, lj, lk, ll, lo);
+
+    let dir_sq = dot(d_acc.dir, d_acc.dir);
+    var dir = vec2<f32>(1.0, 0.0);
+    if (dir_sq > 1e-8) {
+        dir = d_acc.dir * inverseSqrt(dir_sq);
+    }
+
+    let len = d_acc.len * d_acc.len;
+    let stretch = dot(dir, dir) / max(abs(dir.x), abs(dir.y));
+    let len2 = vec2<f32>(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+    let lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len;
+    let clmp = 1.0 / lob;
+
+    let min4 = min(min(cf, cg), min(cj, ck));
+    let max4 = max(max(cf, cg), max(cj, ck));
+
+    var t_acc = EasuTapAccum(vec3<f32>(0.0), 0.0);
+    t_acc = fsr_easu_tap(t_acc, vec2<f32>(0.0, -1.0) - f, dir, len2, lob, clmp, cb);
+    t_acc = fsr_easu_tap(t_acc, vec2<f32>(1.0, -1.0) - f, dir, len2, lob, clmp, cc);
+    t_acc = fsr_easu_tap(t_acc, vec2<f32>(-1.0, 0.0) - f, dir, len2, lob, clmp, ce);
+    t_acc = fsr_easu_tap(t_acc, vec2<f32>(0.0, 0.0) - f, dir, len2, lob, clmp, cf);
+    t_acc = fsr_easu_tap(t_acc, vec2<f32>(1.0, 0.0) - f, dir, len2, lob, clmp, cg);
+    t_acc = fsr_easu_tap(t_acc, vec2<f32>(2.0, 0.0) - f, dir, len2, lob, clmp, ch);
+    t_acc = fsr_easu_tap(t_acc, vec2<f32>(-1.0, 1.0) - f, dir, len2, lob, clmp, ci);
+    t_acc = fsr_easu_tap(t_acc, vec2<f32>(0.0, 1.0) - f, dir, len2, lob, clmp, cj);
+    t_acc = fsr_easu_tap(t_acc, vec2<f32>(1.0, 1.0) - f, dir, len2, lob, clmp, ck);
+    t_acc = fsr_easu_tap(t_acc, vec2<f32>(2.0, 1.0) - f, dir, len2, lob, clmp, cl);
+    t_acc = fsr_easu_tap(t_acc, vec2<f32>(0.0, 2.0) - f, dir, len2, lob, clmp, cn);
+    t_acc = fsr_easu_tap(t_acc, vec2<f32>(1.0, 2.0) - f, dir, len2, lob, clmp, co);
+
+    let safe_w = select(1.0, t_acc.weight, abs(t_acc.weight) > 1e-5);
+    let filtered = clamp(t_acc.color / safe_w, min4, max4);
+    return vec4<f32>(max(filtered, vec3<f32>(0.0)), 1.0);
+}
+
+fn apply_fsr1_rcas(
+    b: vec3<f32>,
+    d: vec3<f32>,
+    e: vec3<f32>,
+    f: vec3<f32>,
+    h: vec3<f32>,
+    sharpness: f32,
+) -> vec3<f32> {
+    let lb = fsr_luma(b);
+    let ld = fsr_luma(d);
+    let le = fsr_luma(e);
+    let lf = fsr_luma(f);
+    let lh = fsr_luma(h);
+
+    var nz = 0.25 * (lb + ld + lf + lh) - le;
+    let l_max = max(max(lb, ld), max(le, max(lf, lh)));
+    let l_min = min(min(lb, ld), min(le, min(lf, lh)));
+    nz = clamp(abs(nz) / max(l_max - l_min, 1e-4), 0.0, 1.0);
+    let noise_atten = 1.0 - 0.5 * nz;
+
+    let mn4 = min(min(b, d), min(f, h));
+    let mx4 = max(max(b, d), max(f, h));
+
+    let hit_min = min(mn4, e) / max(4.0 * mx4, vec3<f32>(1e-5));
+    let hit_max = (1.0 - max(mx4, e)) / min(4.0 * mn4 - 4.0, vec3<f32>(-1e-5));
+    let lobe_rgb = max(-hit_min, hit_max);
+    let max_lobe_rgb = max(lobe_rgb.r, max(lobe_rgb.g, lobe_rgb.b));
+
+    let rcas_limit: f32 = 0.25 - (1.0 / 16.0);
+    let sharp = clamp(sharpness, 0.0, 1.0);
+    let lobe = max(-rcas_limit, min(max_lobe_rgb, 0.0)) * sharp * noise_atten;
+    let rcp_l = 1.0 / (4.0 * lobe + 1.0);
+    return clamp((lobe * (b + d + f + h) + e) * rcp_l, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn comp_srgb_to_linear_channel(c: f32) -> f32 {
+    let x = clamp(c, 0.0, 1.0);
+    if (x <= 0.04045) {
+        return x / 12.92;
+    }
+    return pow((x + 0.055) / 1.055, 2.4);
+}
+
+fn comp_srgb_to_linear(rgb: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        comp_srgb_to_linear_channel(rgb.r),
+        comp_srgb_to_linear_channel(rgb.g),
+        comp_srgb_to_linear_channel(rgb.b),
+    );
+}
+
+fn linear_to_srgb_channel(c: f32) -> f32 {
+    let x = clamp(c, 0.0, 1.0);
+    if (x <= 0.0031308) {
+        return x * 12.92;
+    }
+    return 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+}
+
+fn linear_to_srgb(rgb: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        linear_to_srgb_channel(rgb.r),
+        linear_to_srgb_channel(rgb.g),
+        linear_to_srgb_channel(rgb.b),
+    );
+}
+
+fn eval_background_linear(p: vec2<f32>) -> vec3<f32> {
+    let bg_kind = u.bg_params.x;
+    if (bg_kind < 0.5) {
+
+        return u.bg_stop0.rgb;
+    }
+
+    let out_dims = max(u.dims.zw, vec2<f32>(1.0));
+    let uv = p / out_dims;
+
+    if (bg_kind < 1.5) {
+
+        let angle = u.bg_params.y;
+        let dir = vec2<f32>(sin(angle), -cos(angle));
+        let span = max(abs(dir.x) + abs(dir.y), 1e-5);
+        let t = clamp(dot(uv - vec2<f32>(0.5, 0.5), dir) / span + 0.5, 0.0, 1.0);
+
+        let stop_count = u.bg_params.z;
+        var col = u.bg_stop0.rgb;
+        if (stop_count >= 2.0) {
+            let f01 = clamp((t - u.bg_stop0.w) / max(u.bg_stop1.w - u.bg_stop0.w, 1e-5), 0.0, 1.0);
+            col = mix(u.bg_stop0.rgb, u.bg_stop1.rgb, f01);
+        }
+        if (stop_count >= 3.0 && t > u.bg_stop1.w) {
+            let f12 = clamp((t - u.bg_stop1.w) / max(u.bg_stop2.w - u.bg_stop1.w, 1e-5), 0.0, 1.0);
+            col = mix(col, u.bg_stop2.rgb, f12);
+        }
+        if (stop_count >= 4.0 && t > u.bg_stop2.w) {
+            let f23 = clamp((t - u.bg_stop2.w) / max(u.bg_stop3.w - u.bg_stop2.w, 1e-5), 0.0, 1.0);
+            col = mix(col, u.bg_stop3.rgb, f23);
+        }
+        return col;
+    }
+
+    let img_dims = max(u.bg_img_dims.xy, vec2<f32>(1.0));
+    let cover_scale = max(out_dims.x / img_dims.x, out_dims.y / img_dims.y);
+    let uv_scale = out_dims / (img_dims * cover_scale);
+    let bg_uv = clamp((uv - vec2<f32>(0.5, 0.5)) * uv_scale + vec2<f32>(0.5, 0.5), vec2<f32>(0.0), vec2<f32>(1.0));
+    let src_per_out = 1.0 / max(cover_scale, 1e-5);
+    let bg_mip = clamp(log2(max(src_per_out, 1.0)), 0.0, u.bg_params.w);
+    return textureSampleLevel(bg_tex, linear_sampler, bg_uv, bg_mip).rgb;
+}
+
+fn sd_rounded_box(p_rel: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
+    let r = clamp(radius, 0.0, min(half_size.x, half_size.y));
+    let q = abs(p_rel) - half_size + vec2<f32>(r, r);
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+fn approx_erf2(x_in: vec2<f32>) -> vec2<f32> {
+    let s = sign(x_in);
+    let a = abs(x_in);
+    let p = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    let p2 = p * p;
+    return s - s / (p2 * p2);
+}
+
+fn rounded_box_shadow_x(x: f32, y_box: f32, sigma: f32, corner: f32, half_size: vec2<f32>) -> f32 {
+    let delta = min(half_size.y - corner - abs(y_box), 0.0);
+    let curved = half_size.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
+    let integral = 0.5 + 0.5 * approx_erf2((vec2<f32>(x, x) + vec2<f32>(-curved, curved)) * (0.70710678 / sigma));
+    return integral.y - integral.x;
+}
+
+fn eval_rounded_box_shadow(
+    p: vec2<f32>,
+    c_min: vec2<f32>,
+    c_max: vec2<f32>,
+    corner: f32,
+    blur: f32,
+    offset_y: f32,
+) -> f32 {
+    if (blur <= 0.001) {
+        return 0.0;
+    }
+    let half_size = 0.5 * (c_max - c_min);
+    let center = 0.5 * (c_min + c_max) + vec2<f32>(0.0, offset_y);
+    let q = p - center;
+    let sigma = max(blur * 0.5, 0.5);
+    let r = clamp(corner, 0.0, min(half_size.x, half_size.y));
+
+    if (abs(q.x) > half_size.x + 3.5 * sigma || abs(q.y) > half_size.y + 3.5 * sigma) {
+        return 0.0;
+    }
+
+    let low = q.y - half_size.y;
+    let high = q.y + half_size.y;
+    let start = clamp(-3.0 * sigma, low, high);
+    let end_y = clamp(3.0 * sigma, low, high);
+    let step = (end_y - start) * 0.25;
+    if (step <= 1e-5) {
+        return 0.0;
+    }
+
+    var y = start + step * 0.5;
+    var acc: f32 = 0.0;
+    for (var i: i32 = 0; i < 4; i = i + 1) {
+        let g = exp(-(y * y) / (2.0 * sigma * sigma)) / (2.50662827 * sigma);
+        acc = acc + rounded_box_shadow_x(q.x, q.y - y, sigma, r, half_size) * g * step;
+        y = y + step;
+    }
+    return clamp(acc, 0.0, 1.0);
+}
+
+fn sample_content_linear(out_px: vec2<f32>) -> vec3<f32> {
+    let p = out_px + 0.5;
+    let src_pos = vec2<f32>(
+        u.xform_row0.x * p.x + u.xform_row0.y * p.y + u.xform_row0.z,
+        u.xform_row1.x * p.x + u.xform_row1.y * p.y + u.xform_row1.z,
+    );
+
+    let sx = u.xform_row0.w;
+    let sy = u.xform_row1.w;
+    let s_max = max(sx, sy);
+    let s_min = min(sx, sy);
+    let is_static = u.flags.x > 0.5;
+    let is_one_to_one = abs(sx - 1.0) < 1e-4 && abs(sy - 1.0) < 1e-4;
+
+    if (is_static && is_one_to_one) {
+        let max_coord = max(vec2<i32>(textureDimensions(src_tex, 0)) - vec2<i32>(1, 1), vec2<i32>(0, 0));
+        let src_coord = clamp(vec2<i32>(round(src_pos - 0.5)), vec2<i32>(0, 0), max_coord);
+        return textureLoad(src_tex, src_coord, 0).rgb;
+    }
+
+    if (s_min < 1.0 - 1e-4) {
+        if (u.flags.z >= 0.5) {
+            return sample_fsr1_easu(src_pos).rgb;
+        }
+        return sample_catmull_rom_16tap(src_pos / u.dims.xy, 0.0).rgb;
+    }
+
+    let mip = clamp(floor(log2(max(s_max, 1.0))), 0.0, u.flags.y);
+    return sample_catmull_rom_16tap(src_pos / u.dims.xy, mip).rgb;
+}
+
+fn compose_framed_and_overlays(out_px: vec2<f32>, content_rgb: vec3<f32>, content_mask: f32) -> vec3<f32> {
+    let p = out_px + 0.5;
+    let c_min = u.content_rect.xy;
+    let c_max = u.content_rect.xy + u.content_rect.zw;
+
+    var color: vec3<f32>;
+    if (content_mask >= 0.9999) {
+        color = content_rgb;
+    } else {
+        var bg = eval_background_linear(p);
+        let shadow_opacity = u.frame_style.z;
+        if (shadow_opacity > 1e-4 && u.frame_style.y > 0.001) {
+            let shadow_cov = eval_rounded_box_shadow(
+                p,
+                c_min,
+                c_max,
+                u.frame_style.x,
+                u.frame_style.y,
+                u.frame_style.w,
+            );
+            bg = bg * (1.0 - clamp(shadow_cov * shadow_opacity, 0.0, 1.0));
+        }
+        color = mix(bg, content_rgb, content_mask);
+    }
+
+    let ripple_alpha = u.ripple_params.w;
+    if (ripple_alpha > 1e-4 && u.ripple_params.z > 0.5 && content_mask > 0.0) {
+        let dist = length(p - u.ripple_params.xy);
+        let ring_d = abs(dist - u.ripple_params.z) - 1.25;
+        let ring_cov = clamp(0.5 - ring_d, 0.0, 1.0) * ripple_alpha * content_mask;
+        color = mix(color, vec3<f32>(1.0, 1.0, 1.0), ring_cov);
+    }
+
+    let cursor_alpha = u.cursor_style.x;
+    if (cursor_alpha > 1e-4 && u.cursor_rect.z > 0.5 && u.cursor_rect.w > 0.5) {
+        let local = (p - u.cursor_rect.xy) / u.cursor_rect.zw;
+        if (local.x >= 0.0 && local.y >= 0.0 && local.x <= 1.0 && local.y <= 1.0) {
+            let atlas_uv = u.cursor_uv.xy + local * u.cursor_uv.zw;
+            let texel = textureSampleLevel(cursor_tex, linear_sampler, atlas_uv, 0.0);
+            if (texel.a > 1e-4) {
+                var srgb_rgb = texel.rgb;
+                if (u.cursor_style.y > 0.5) {
+                    srgb_rgb = clamp(texel.rgb / texel.a, vec3<f32>(0.0), vec3<f32>(1.0));
+                }
+                let lin_rgb = comp_srgb_to_linear(srgb_rgb);
+                let cov = clamp(texel.a * cursor_alpha, 0.0, 1.0);
+                color = mix(color, lin_rgb, cov);
+            }
+        }
+    }
+
+    return color;
+}
+
+fn eval_content_sdf_mask(out_px: vec2<f32>) -> f32 {
+    let c_min = u.content_rect.xy;
+    let c_max = u.content_rect.xy + u.content_rect.zw;
+    let radius = u.frame_style.x;
+    if (radius <= 0.001) {
+        let inside = out_px.x >= c_min.x && out_px.y >= c_min.y && out_px.x < c_max.x && out_px.y < c_max.y;
+        return select(0.0, 1.0, inside);
+    }
+    let half_size = 0.5 * u.content_rect.zw;
+    let center = c_min + half_size;
+    let d = sd_rounded_box((out_px + 0.5) - center, half_size, radius);
+    return clamp(0.5 - d, 0.0, 1.0);
+}
+
+@fragment
+fn fs_compositor(in: VsOut) -> @location(0) vec4<f32> {
+    let out_px = floor(in.pos.xy);
+    let mask = eval_content_sdf_mask(out_px);
+    var content_rgb = vec3<f32>(0.0);
+    if (mask > 0.0) {
+        content_rgb = sample_content_linear(out_px);
+    }
+    let linear = compose_framed_and_overlays(out_px, content_rgb, mask);
+    return vec4<f32>(linear_to_srgb(linear), 1.0);
+}
+
+@fragment
+fn fs_compositor_linear(in: VsOut) -> @location(0) vec4<f32> {
+    let out_px = floor(in.pos.xy);
+    let c_min = u.content_rect.xy;
+    let c_max = u.content_rect.xy + u.content_rect.zw;
+    if (out_px.x < c_min.x || out_px.y < c_min.y || out_px.x >= c_max.x || out_px.y >= c_max.y) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    return vec4<f32>(sample_content_linear(out_px), 1.0);
+}
+
+@fragment
+fn fs_rcas(in: VsOut) -> @location(0) vec4<f32> {
+    let out_px = floor(in.pos.xy);
+    let mask = eval_content_sdf_mask(out_px);
+    var content_rgb = vec3<f32>(0.0);
+    if (mask > 0.0) {
+        let c_min = vec2<i32>(floor(u.content_rect.xy));
+        let c_max = max(vec2<i32>(floor(u.content_rect.xy + u.content_rect.zw)) - vec2<i32>(1, 1), c_min);
+        let coord = clamp(vec2<i32>(out_px), c_min, c_max);
+        let e = textureLoad(src_tex, coord, 0).rgb;
+        if (u.flags.w <= 1e-4) {
+            content_rgb = e;
+        } else {
+            let b = textureLoad(src_tex, clamp(coord + vec2<i32>(0, -1), c_min, c_max), 0).rgb;
+            let d = textureLoad(src_tex, clamp(coord + vec2<i32>(-1, 0), c_min, c_max), 0).rgb;
+            let f = textureLoad(src_tex, clamp(coord + vec2<i32>(1, 0), c_min, c_max), 0).rgb;
+            let h = textureLoad(src_tex, clamp(coord + vec2<i32>(0, 1), c_min, c_max), 0).rgb;
+            content_rgb = apply_fsr1_rcas(b, d, e, f, h, u.flags.w);
+        }
+    }
+    let linear = compose_framed_and_overlays(out_px, content_rgb, mask);
+    return vec4<f32>(linear_to_srgb(linear), 1.0);
+}

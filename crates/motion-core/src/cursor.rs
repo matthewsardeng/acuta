@@ -1,0 +1,573 @@
+use crate::math::{smoothstep_f32, AnalyticalSpringStep};
+
+const IDLE_MOVE_EPS_SQ: f32 = 0.25;
+
+const CLICK_SCALE_PULSE_MS: u32 = 140;
+
+const MAX_IDLE_WAKE_FADE_MS: u32 = 150;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CursorBakeConfig {
+    pub cursor_stiffness: f32,
+    pub cursor_damping: f32,
+    pub camera_omega: f32,
+    pub dead_zone_px: f32,
+    pub target_zoom: f32,
+    pub idle_hide_enabled: bool,
+    pub idle_after_ms: u32,
+    pub idle_fade_ms: u32,
+    pub cursor_scale: f32,
+    pub click_scale_dip: f32,
+    pub ripple_enabled: bool,
+    pub ripple_duration_ms: u32,
+    pub ripple_opacity: f32,
+}
+
+impl Default for CursorBakeConfig {
+    fn default() -> Self {
+        Self {
+            cursor_stiffness: 676.0,
+            cursor_damping: 52.0,
+            camera_omega: 10.0,
+            dead_zone_px: 48.0,
+            target_zoom: 1.0,
+            idle_hide_enabled: true,
+            idle_after_ms: 3_000,
+            idle_fade_ms: 400,
+            cursor_scale: 1.0,
+            click_scale_dip: 0.12,
+            ripple_enabled: true,
+            ripple_duration_ms: 320,
+            ripple_opacity: 0.45,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CursorMotionTracks {
+    pub cursor_x: Vec<f32>,
+    pub cursor_y: Vec<f32>,
+    pub cursor_alpha: Vec<f32>,
+    pub cursor_scale: Vec<f32>,
+    pub cam_cx: Vec<f32>,
+    pub cam_cy: Vec<f32>,
+    pub cam_zoom: Vec<f32>,
+    pub ripple_progress: Vec<f32>,
+    pub ripple_alpha: Vec<f32>,
+    pub ripple_x: Vec<f32>,
+    pub ripple_y: Vec<f32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct BakedMotionSample {
+    pub cursor_x: f32,
+    pub cursor_y: f32,
+    pub cursor_alpha: f32,
+    pub cursor_scale: f32,
+    pub cam_cx: f32,
+    pub cam_cy: f32,
+    pub cam_zoom: f32,
+    pub ripple_progress: f32,
+    pub ripple_alpha: f32,
+    pub ripple_x: f32,
+    pub ripple_y: f32,
+}
+
+impl CursorMotionTracks {
+    pub fn with_len(n: usize) -> Self {
+        Self {
+            cursor_x: vec![0.0; n],
+            cursor_y: vec![0.0; n],
+            cursor_alpha: vec![1.0; n],
+            cursor_scale: vec![1.0; n],
+            cam_cx: vec![0.0; n],
+            cam_cy: vec![0.0; n],
+            cam_zoom: vec![1.0; n],
+            ripple_progress: vec![0.0; n],
+            ripple_alpha: vec![0.0; n],
+            ripple_x: vec![0.0; n],
+            ripple_y: vec![0.0; n],
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.cursor_x.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.cursor_x.is_empty()
+    }
+
+    pub fn sample_at_us(&self, t_us: u64) -> BakedMotionSample {
+        if self.cursor_x.is_empty() {
+            return BakedMotionSample::default();
+        }
+        let idx = ((t_us / 1_000) as usize).min(self.cursor_x.len() - 1);
+        BakedMotionSample {
+            cursor_x: self.cursor_x[idx],
+            cursor_y: self.cursor_y[idx],
+            cursor_alpha: self.cursor_alpha[idx],
+            cursor_scale: self.cursor_scale[idx],
+            cam_cx: self.cam_cx[idx],
+            cam_cy: self.cam_cy[idx],
+            cam_zoom: self.cam_zoom[idx],
+            ripple_progress: self.ripple_progress[idx],
+            ripple_alpha: self.ripple_alpha[idx],
+            ripple_x: self.ripple_x[idx],
+            ripple_y: self.ripple_y[idx],
+        }
+    }
+}
+
+pub struct CursorMotionOutputs<'a> {
+    pub cursor_x: &'a mut [f32],
+    pub cursor_y: &'a mut [f32],
+    pub cursor_alpha: &'a mut [f32],
+    pub cursor_scale: &'a mut [f32],
+    pub cam_cx: &'a mut [f32],
+    pub cam_cy: &'a mut [f32],
+    pub cam_zoom: &'a mut [f32],
+    pub ripple_progress: &'a mut [f32],
+    pub ripple_alpha: &'a mut [f32],
+    pub ripple_x: &'a mut [f32],
+    pub ripple_y: &'a mut [f32],
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn resample_moves_to_1khz_with_gaps(
+    move_t_us: &[u64],
+    move_x: &[f32],
+    move_y: &[f32],
+    gap_start_us: &[u64],
+    gap_end_us: &[u64],
+    duration_ms: usize,
+    out_raw_x: &mut [f32],
+    out_raw_y: &mut [f32],
+    out_in_gap: &mut [u8],
+) {
+    let n = duration_ms
+        .min(out_raw_x.len())
+        .min(out_raw_y.len())
+        .min(out_in_gap.len());
+    if n == 0 {
+        return;
+    }
+
+    let move_count = move_t_us.len().min(move_x.len()).min(move_y.len());
+    if move_count == 0 {
+        for i in 0..n {
+            out_raw_x[i] = 0.0;
+            out_raw_y[i] = 0.0;
+            out_in_gap[i] = 0;
+        }
+        return;
+    }
+
+    let mut m_idx = 0usize;
+    for ms in 0..n {
+        let t_us = (ms as u64) * 1_000;
+        while m_idx + 1 < move_count && move_t_us[m_idx + 1] <= t_us {
+            m_idx += 1;
+        }
+        out_raw_x[ms] = move_x[m_idx];
+        out_raw_y[ms] = move_y[m_idx];
+        out_in_gap[ms] = 0;
+    }
+
+    let gap_count = gap_start_us.len().min(gap_end_us.len());
+    for g in 0..gap_count {
+        let gs = gap_start_us[g];
+        let ge = gap_end_us[g];
+        if ge <= gs {
+            continue;
+        }
+        let start_ms = ((gs / 1_000) as usize).min(n - 1);
+        let end_ms = ((ge.div_ceil(1_000)) as usize).min(n - 1);
+        if end_ms <= start_ms {
+            continue;
+        }
+
+        let x0 = out_raw_x[start_ms];
+        let y0 = out_raw_y[start_ms];
+        let x1 = out_raw_x[end_ms];
+        let y1 = out_raw_y[end_ms];
+        let inv_span = 1.0 / ((end_ms - start_ms) as f32);
+
+        for ms in start_ms..=end_ms {
+            let u = ((ms - start_ms) as f32) * inv_span;
+            let w = smoothstep_f32(u);
+            out_raw_x[ms] = x0 + (x1 - x0) * w;
+            out_raw_y[ms] = y0 + (y1 - y0) * w;
+            out_in_gap[ms] = 1;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn bake_cursor_motion_into(
+    move_t_us: &[u64],
+    move_x: &[f32],
+    move_y: &[f32],
+    gap_start_us: &[u64],
+    gap_end_us: &[u64],
+    click_t_us: &[u64],
+    click_x: &[f32],
+    click_y: &[f32],
+    duration_ms: usize,
+    cfg: CursorBakeConfig,
+    scratch_raw_x: &mut [f32],
+    scratch_raw_y: &mut [f32],
+    scratch_in_gap: &mut [u8],
+    out: &mut CursorMotionOutputs<'_>,
+) {
+    let n = duration_ms
+        .min(scratch_raw_x.len())
+        .min(scratch_raw_y.len())
+        .min(scratch_in_gap.len())
+        .min(out.cursor_x.len())
+        .min(out.cursor_y.len())
+        .min(out.cursor_alpha.len())
+        .min(out.cursor_scale.len())
+        .min(out.cam_cx.len())
+        .min(out.cam_cy.len())
+        .min(out.cam_zoom.len())
+        .min(out.ripple_progress.len())
+        .min(out.ripple_alpha.len())
+        .min(out.ripple_x.len())
+        .min(out.ripple_y.len());
+    if n == 0 {
+        return;
+    }
+
+    resample_moves_to_1khz_with_gaps(
+        move_t_us,
+        move_x,
+        move_y,
+        gap_start_us,
+        gap_end_us,
+        n,
+        scratch_raw_x,
+        scratch_raw_y,
+        scratch_in_gap,
+    );
+
+    const DT: f32 = 0.001;
+    let cur_spring = AnalyticalSpringStep::new(cfg.cursor_stiffness, cfg.cursor_damping, DT);
+    let cam_spring = AnalyticalSpringStep::critically_damped(cfg.camera_omega, DT);
+    let dz_sq = cfg.dead_zone_px * cfg.dead_zone_px;
+    let base_scale = cfg.cursor_scale.max(0.1);
+    let click_dip = cfg.click_scale_dip.clamp(0.0, 0.5);
+    let wake_fade_ms = cfg.idle_fade_ms.clamp(1, MAX_IDLE_WAKE_FADE_MS);
+    let wake_step = 1.0 / (wake_fade_ms as f32);
+    let inv_fade_out = if cfg.idle_fade_ms > 0 {
+        1.0 / (cfg.idle_fade_ms as f32)
+    } else {
+        1.0
+    };
+    let ripple_dur_ms = cfg.ripple_duration_ms.max(1);
+    let inv_ripple_dur = 1.0 / (ripple_dur_ms as f32);
+    let ripple_opacity = cfg.ripple_opacity.clamp(0.0, 1.0);
+    let click_count = click_t_us.len().min(click_x.len()).min(click_y.len());
+
+    let mut cx = scratch_raw_x[0];
+    let mut cy = scratch_raw_y[0];
+    let mut vx = 0.0_f32;
+    let mut vy = 0.0_f32;
+
+    let mut cam_x = cx;
+    let mut cam_y = cy;
+    let mut cam_vx = 0.0_f32;
+    let mut cam_vy = 0.0_f32;
+    let mut cam_tx = cx;
+    let mut cam_ty = cy;
+    let mut zoom = 1.0_f32;
+    let mut zoom_v = 0.0_f32;
+
+    let mut last_raw_x = scratch_raw_x[0];
+    let mut last_raw_y = scratch_raw_y[0];
+    let mut idle_ms: u32 = 0;
+    let mut alpha = 1.0_f32;
+
+    let mut next_click = 0usize;
+    let mut active_click_ms: Option<usize> = None;
+    let mut active_click_x = 0.0_f32;
+    let mut active_click_y = 0.0_f32;
+
+    for ms in 0..n {
+        let t_us = (ms as u64) * 1_000;
+        let tx = scratch_raw_x[ms];
+        let ty = scratch_raw_y[ms];
+
+        let mut clicked_now = false;
+        while next_click < click_count && click_t_us[next_click] <= t_us {
+            active_click_ms = Some((click_t_us[next_click] / 1_000) as usize);
+            active_click_x = click_x[next_click];
+            active_click_y = click_y[next_click];
+            next_click += 1;
+            clicked_now = true;
+        }
+
+        let mdx = tx - last_raw_x;
+        let mdy = ty - last_raw_y;
+        if mdx * mdx + mdy * mdy > IDLE_MOVE_EPS_SQ || clicked_now || scratch_in_gap[ms] != 0 {
+            idle_ms = 0;
+            last_raw_x = tx;
+            last_raw_y = ty;
+        } else {
+            idle_ms = idle_ms.saturating_add(1);
+        }
+
+        (cx, vx) = cur_spring.advance(cx, vx, tx);
+        (cy, vy) = cur_spring.advance(cy, vy, ty);
+
+        if !cfg.idle_hide_enabled || cfg.idle_after_ms == 0 {
+            alpha = 1.0;
+        } else if idle_ms <= cfg.idle_after_ms {
+            if alpha < 1.0 {
+                alpha = (alpha + wake_step).min(1.0);
+            }
+        } else if cfg.idle_fade_ms == 0 {
+            alpha = 0.0;
+        } else {
+            let over = ((idle_ms - cfg.idle_after_ms) as f32) * inv_fade_out;
+            alpha = 1.0 - smoothstep_f32(over);
+        }
+
+        let mut scale = base_scale;
+        let mut rip_prog = 0.0_f32;
+        let mut rip_alpha = 0.0_f32;
+        let mut rip_x = 0.0_f32;
+        let mut rip_y = 0.0_f32;
+
+        if let Some(c_ms) = active_click_ms {
+            let age_ms = ms.saturating_sub(c_ms) as u32;
+            if age_ms < CLICK_SCALE_PULSE_MS && click_dip > 0.0 {
+                let u = (age_ms as f32) / (CLICK_SCALE_PULSE_MS as f32);
+                let pulse = 4.0 * u * (1.0 - u);
+                scale = base_scale * (1.0 - click_dip * pulse);
+            }
+            if cfg.ripple_enabled && age_ms < ripple_dur_ms {
+                let p = ((age_ms + 1) as f32) * inv_ripple_dur;
+                let clamped_p = p.clamp(0.0, 1.0);
+                let inv = 1.0 - clamped_p;
+                rip_prog = clamped_p;
+                rip_alpha = ripple_opacity * inv * inv;
+                rip_x = active_click_x;
+                rip_y = active_click_y;
+            }
+        }
+
+        let ddx = cx - cam_tx;
+        let ddy = cy - cam_ty;
+        if ddx * ddx + ddy * ddy > dz_sq {
+            cam_tx = cx;
+            cam_ty = cy;
+        }
+        (cam_x, cam_vx) = cam_spring.advance(cam_x, cam_vx, cam_tx);
+        (cam_y, cam_vy) = cam_spring.advance(cam_y, cam_vy, cam_ty);
+        (zoom, zoom_v) = cam_spring.advance(zoom, zoom_v, cfg.target_zoom);
+
+        out.cursor_x[ms] = cx;
+        out.cursor_y[ms] = cy;
+        out.cursor_alpha[ms] = alpha;
+        out.cursor_scale[ms] = scale;
+        out.cam_cx[ms] = cam_x;
+        out.cam_cy[ms] = cam_y;
+        out.cam_zoom[ms] = zoom;
+        out.ripple_progress[ms] = rip_prog;
+        out.ripple_alpha[ms] = rip_alpha;
+        out.ripple_x[ms] = rip_x;
+        out.ripple_y[ms] = rip_y;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn bake_cursor_motion(
+    move_t_us: &[u64],
+    move_x: &[f32],
+    move_y: &[f32],
+    gap_start_us: &[u64],
+    gap_end_us: &[u64],
+    click_t_us: &[u64],
+    click_x: &[f32],
+    click_y: &[f32],
+    duration_ms: usize,
+    cfg: CursorBakeConfig,
+) -> CursorMotionTracks {
+    let mut tracks = CursorMotionTracks::with_len(duration_ms);
+    let mut scratch_x = vec![0.0_f32; duration_ms];
+    let mut scratch_y = vec![0.0_f32; duration_ms];
+    let mut scratch_gap = vec![0u8; duration_ms];
+    let mut outputs = CursorMotionOutputs {
+        cursor_x: &mut tracks.cursor_x,
+        cursor_y: &mut tracks.cursor_y,
+        cursor_alpha: &mut tracks.cursor_alpha,
+        cursor_scale: &mut tracks.cursor_scale,
+        cam_cx: &mut tracks.cam_cx,
+        cam_cy: &mut tracks.cam_cy,
+        cam_zoom: &mut tracks.cam_zoom,
+        ripple_progress: &mut tracks.ripple_progress,
+        ripple_alpha: &mut tracks.ripple_alpha,
+        ripple_x: &mut tracks.ripple_x,
+        ripple_y: &mut tracks.ripple_y,
+    };
+    bake_cursor_motion_into(
+        move_t_us,
+        move_x,
+        move_y,
+        gap_start_us,
+        gap_end_us,
+        click_t_us,
+        click_x,
+        click_y,
+        duration_ms,
+        cfg,
+        &mut scratch_x,
+        &mut scratch_y,
+        &mut scratch_gap,
+        &mut outputs,
+    );
+    tracks
+}
+
+pub fn hash_f32_channels(channels: &[&[f32]]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for slice in channels {
+        for &v in *slice {
+            for b in v.to_bits().to_le_bytes() {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+    }
+    h
+}
+
+pub fn cursor_tracks_bit_hash(tracks: &CursorMotionTracks) -> u64 {
+    hash_f32_channels(&[
+        &tracks.cursor_x,
+        &tracks.cursor_y,
+        &tracks.cursor_alpha,
+        &tracks.cursor_scale,
+        &tracks.cam_cx,
+        &tracks.cam_cy,
+        &tracks.cam_zoom,
+        &tracks.ripple_progress,
+        &tracks.ripple_alpha,
+        &tracks.ripple_x,
+        &tracks.ripple_y,
+    ])
+}
+
+#[derive(Debug, Clone)]
+pub struct FuzzMotionCase {
+    pub seed: u32,
+    pub duration_ms: usize,
+    pub move_t_us: Vec<u64>,
+    pub move_x: Vec<f32>,
+    pub move_y: Vec<f32>,
+    pub gap_start_us: Vec<u64>,
+    pub gap_end_us: Vec<u64>,
+    pub click_t_us: Vec<u64>,
+    pub click_x: Vec<f32>,
+    pub click_y: Vec<f32>,
+    pub cfg: CursorBakeConfig,
+}
+
+pub fn generate_fuzz_case(seed: u32) -> FuzzMotionCase {
+    let mut state = seed.wrapping_mul(0x9E37_79B9) ^ 0xA5A5_5A5A;
+    let mut next_u32 = || -> u32 {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        state
+    };
+
+    let duration_ms = 2_000 + ((next_u32() >> 16) as usize % 6_000);
+    let move_count = 64 + ((next_u32() >> 16) as usize % 192);
+
+    let mut move_t_us = Vec::with_capacity(move_count);
+    let mut move_x = Vec::with_capacity(move_count);
+    let mut move_y = Vec::with_capacity(move_count);
+    let mut cur_t = 0u64;
+    let max_t = (duration_ms as u64) * 1_000;
+    let mut cur_x = ((next_u32() >> 16) % 1920) as f32;
+    let mut cur_y = ((next_u32() >> 16) % 1080) as f32;
+
+    for i in 0..move_count {
+        if i > 0 {
+            let step = 4_000 + u64::from((next_u32() >> 16) % 60_000);
+            cur_t = (cur_t + step).min(max_t);
+
+            if (i / 12) % 3 != 2 {
+                cur_x = ((next_u32() >> 16) % 2560) as f32;
+                cur_y = ((next_u32() >> 16) % 1440) as f32;
+            }
+        }
+        move_t_us.push(cur_t);
+        move_x.push(cur_x);
+        move_y.push(cur_y);
+    }
+
+    let gap_count = ((next_u32() >> 16) as usize) % 3;
+    let mut gap_start_us = Vec::with_capacity(gap_count);
+    let mut gap_end_us = Vec::with_capacity(gap_count);
+    for g in 0..gap_count {
+        let base = ((g as u64 + 1) * max_t) / ((gap_count as u64) + 2);
+        let span = 80_000 + u64::from((next_u32() >> 16) % 250_000);
+        gap_start_us.push(base);
+        gap_end_us.push((base + span).min(max_t));
+    }
+
+    let click_count = 1 + (((next_u32() >> 16) as usize) % 6);
+    let mut click_t_us = Vec::with_capacity(click_count);
+    let mut click_x = Vec::with_capacity(click_count);
+    let mut click_y = Vec::with_capacity(click_count);
+    for c in 0..click_count {
+        let t = ((c as u64 + 1) * max_t) / ((click_count as u64) + 1);
+        click_t_us.push(t);
+        click_x.push(((next_u32() >> 16) % 2560) as f32);
+        click_y.push(((next_u32() >> 16) % 1440) as f32);
+    }
+
+    let regime = seed % 4;
+    let omega = 12.0 + ((next_u32() >> 16) % 30) as f32;
+    let (cursor_stiffness, cursor_damping) = match regime {
+        0 => (omega * omega, 2.0 * omega),
+        1 => (omega * omega, 1.2 * omega),
+        2 => (omega * omega, 3.0 * omega),
+        _ => (0.0, 0.0),
+    };
+
+    let idle_hide_enabled = (next_u32() & 1) == 0;
+    let idle_after_ms = 200 + ((next_u32() >> 16) % 1_500);
+    let idle_fade_ms = 50 + ((next_u32() >> 16) % 350);
+    let cursor_scale = 0.75 + (((next_u32() >> 16) % 100) as f32) * 0.01;
+    let ripple_enabled = (next_u32() & 1) == 0;
+
+    FuzzMotionCase {
+        seed,
+        duration_ms,
+        move_t_us,
+        move_x,
+        move_y,
+        gap_start_us,
+        gap_end_us,
+        click_t_us,
+        click_x,
+        click_y,
+        cfg: CursorBakeConfig {
+            cursor_stiffness,
+            cursor_damping,
+            camera_omega: 10.0,
+            dead_zone_px: 48.0,
+            target_zoom: 1.25,
+            idle_hide_enabled,
+            idle_after_ms,
+            idle_fade_ms,
+            cursor_scale,
+            click_scale_dip: 0.12,
+            ripple_enabled,
+            ripple_duration_ms: 320,
+            ripple_opacity: 0.45,
+        },
+    }
+}

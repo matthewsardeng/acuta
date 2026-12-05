@@ -1,0 +1,1606 @@
+import {
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onMount,
+} from "solid-js";
+import { AudioPlaybackEngine } from "../audioPlayback";
+import {
+  type DecodedCursorBitmap,
+  RenderCursorAtlasWasm,
+  VECTOR_CURSOR_VIEWBOX_PX,
+  premultiplyStraightRgba,
+  resolveActiveCursorShape,
+} from "../cursorAtlas";
+import {
+  type AutosaveStatus,
+  CommandStack,
+  DebouncedAutosaver,
+  type EditorCommand,
+  type EditorSelection,
+  addZoomSegmentCommand,
+  createSyntheticEditorWorkspace,
+  regenerateAutoZoomCommand,
+  removeZoomSegmentCommand,
+  updateEditsCommand,
+  updateExportCommand,
+  updateZoomSegmentCommand,
+} from "../editorModel";
+import {
+  type ExportPresetId,
+  computeExportEtaMs,
+  createIdleExportStatus,
+  estimateExportFileSizeBytes,
+  formatEtaMs,
+  getExportPreset,
+  isExportActive,
+} from "../exportModel";
+import {
+  type AutoZoomSettings,
+  type EditorProjectWorkspace,
+  type ExportJobStatus,
+  type PreviewIndexPayload,
+  type ProjectFile,
+  type ProxyStatusEvent,
+  type RecordingFolderSummary,
+  type TelemetryDebugSession,
+  type TelemetryTimelineData,
+  invokeCommand,
+  isTauriRuntime,
+  listenEvent,
+} from "../ipc";
+import { MotionWorkerClient } from "../motionClient";
+import {
+  type BakedMotionTracks,
+  type CursorBakeInput,
+  MotionCoreWasm,
+  cursorSettingsToBakeConfig,
+  extractAutoZoomTriggersFromTimeline,
+  sampleBakedMotionAtUs,
+} from "../motionCoreWasm";
+import {
+  WebCodecsPreviewController,
+  checkWebCodecsSupport,
+  decodeBase64ToBytes,
+} from "../previewPlayback";
+import { formatTimecodeUs } from "../telemetryDebugModel";
+import { getClipTrimBounds, resolvePlaybackSourceTime } from "../timelineModel";
+import {
+  type CompositorCursorInput,
+  type CompositorRippleInput,
+  WebGpuPreviewRenderer,
+  computeEffectiveCursorPx,
+  isCameraStaticHold,
+  isWebGpuAvailable,
+} from "../webgpuPreview";
+import {
+  clampZoomScaleToLossless,
+  computeLosslessZoomLimit,
+  formatLosslessZoom,
+} from "../zoom";
+import { ContextualInspector } from "./ContextualInspector";
+import { ExportDialog } from "./ExportDialog";
+import { Timeline } from "./Timeline";
+import { ExportIcon, RedoIcon, UndoIcon } from "./icons/Icons";
+
+async function decodeImageUrlToRgba(
+  url: string,
+  premultiply: boolean,
+): Promise<{ width: number; height: number; rgba: Uint8Array }> {
+  const resp = await fetch(url);
+  if (!resp.ok) {
+    throw new Error(`Failed to fetch image (${resp.status})`);
+  }
+  const blob = await resp.blob();
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const w = Math.max(1, bitmap.width);
+    const h = Math.max(1, bitmap.height);
+    const canvas =
+      typeof OffscreenCanvas !== "undefined"
+        ? new OffscreenCanvas(w, h)
+        : Object.assign(document.createElement("canvas"), {
+            width: w,
+            height: h,
+          });
+    const ctx = canvas.getContext("2d") as
+      | OffscreenCanvasRenderingContext2D
+      | CanvasRenderingContext2D
+      | null;
+    if (!ctx) {
+      throw new Error("2D canvas context unavailable for image decode");
+    }
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(bitmap, 0, 0, w, h);
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const rgba = premultiply
+      ? premultiplyStraightRgba(imgData.data)
+      : new Uint8Array(imgData.data.buffer.slice(0));
+    return { width: w, height: h, rgba };
+  } finally {
+    bitmap.close();
+  }
+}
+
+export function EditorShell() {
+  const tauri = isTauriRuntime();
+
+  const [recordings, setRecordings] = createSignal<RecordingFolderSummary[]>(
+    [],
+  );
+  const [workspace, setWorkspace] = createSignal<EditorProjectWorkspace | null>(
+    null,
+  );
+  const [project, setProject] = createSignal<ProjectFile | null>(null);
+  const [selection, setSelection] = createSignal<EditorSelection>({
+    kind: "clip",
+  });
+
+  const [loading, setLoading] = createSignal(false);
+  const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
+  const [saveStatus, setSaveStatus] = createSignal<AutosaveStatus>("saved");
+  const [saveError, setSaveError] = createSignal<string | null>(null);
+
+  const [historyTick, setHistoryTick] = createSignal(0);
+  const [currentTimeUs, setCurrentTimeUs] = createSignal(0);
+  const [isPlaying, setIsPlaying] = createSignal(false);
+  const [pipelineBadge, setPipelineBadge] = createSignal<string>("Synthetic");
+  const [proxyNotice, setProxyNotice] = createSignal<string | null>(null);
+  const [useWebGpuCanvas, setUseWebGpuCanvas] = createSignal(false);
+  const [telemetryTimeline, setTelemetryTimeline] =
+    createSignal<TelemetryTimelineData | null>(null);
+  const [cursorBitmapUrls, setCursorBitmapUrls] = createSignal<
+    Record<string, string>
+  >({});
+  const [cursorAtlasReady, setCursorAtlasReady] = createSignal(false);
+  const [bgImageReadyTick, setBgImageReadyTick] = createSignal(0);
+  const [bakedTracks, setBakedTracks] = createSignal<BakedMotionTracks | null>(
+    null,
+  );
+  const [showExportDialog, setShowExportDialog] = createSignal(false);
+  const [exportStatus, setExportStatus] = createSignal<ExportJobStatus>(
+    createIdleExportStatus(),
+  );
+  const [exportToast, setExportToast] = createSignal<string | null>(null);
+
+  const history = new CommandStack();
+  const audioEngine = new AudioPlaybackEngine();
+  const motionClient = new MotionWorkerClient();
+  let autoZoomWasmPromise: Promise<MotionCoreWasm> | null = null;
+  let cursorAtlasWasm: RenderCursorAtlasWasm | null = null;
+  const decodedCursorBitmaps = new Map<string, DecodedCursorBitmap>();
+  const pendingCursorBitmapFetches = new Set<string>();
+  let loadedBgImageUrl: string | null = null;
+  let videoRef: HTMLVideoElement | undefined;
+  let webgpuCanvasRef: HTMLCanvasElement | undefined;
+  let gpuRenderer: WebGpuPreviewRenderer | null = null;
+  let previewController: WebCodecsPreviewController | null = null;
+  let syntheticPlayRafId: number | null = null;
+  let syntheticLastPerfMs = 0;
+  let syntheticExportTimer: ReturnType<typeof setInterval> | null = null;
+  let syntheticExportJobId = 1;
+
+  const forceProxyMode =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("forceProxy") === "1";
+
+  const autosaver = new DebouncedAutosaver(
+    async (nextProject) => {
+      const ws = workspace();
+      if (!ws) return;
+      if (tauri) {
+        await invokeCommand("save_editor_project", {
+          projectPath: ws.project_path,
+          project: nextProject,
+        });
+      }
+      history.markSaved();
+      setHistoryTick((t) => t + 1);
+    },
+    600,
+    (status, err) => {
+      setSaveStatus(status);
+      setSaveError(err);
+    },
+  );
+
+  const canUndo = createMemo(() => {
+    void historyTick();
+    return history.canUndo();
+  });
+  const canRedo = createMemo(() => {
+    void historyTick();
+    return history.canRedo();
+  });
+  const undoLabel = createMemo(() => {
+    void historyTick();
+    return history.undoLabel();
+  });
+  const redoLabel = createMemo(() => {
+    void historyTick();
+    return history.redoLabel();
+  });
+
+  const sourceDims = createMemo(() => {
+    const ws = workspace();
+    const w =
+      ws?.manifest.video?.width ??
+      ws?.manifest.target?.output_size_px.width ??
+      1920;
+    const h =
+      ws?.manifest.video?.height ??
+      ws?.manifest.target?.output_size_px.height ??
+      1080;
+    return { width: Math.max(1, w), height: Math.max(1, h) };
+  });
+
+  const exportDims = createMemo(() => {
+    const p = project();
+    return {
+      width: Math.max(1, p?.export.resolution.width ?? 1920),
+      height: Math.max(1, p?.export.resolution.height ?? 1080),
+    };
+  });
+
+  const durationUs = createMemo(() =>
+    Math.max(1, workspace()?.duration_us ?? 1),
+  );
+
+  const losslessZoomLimit = createMemo(() =>
+    computeLosslessZoomLimit(
+      sourceDims().width,
+      sourceDims().height,
+      exportDims().width,
+      exportDims().height,
+    ),
+  );
+
+  const activeFrameBgColor = createMemo(() => {
+    const bg = project()?.frame.background;
+    if (bg?.kind === "solid") return bg.color;
+    return "#141416";
+  });
+
+  const fallbackFrameBgStyle = createMemo((): Record<string, string> => {
+    const p = project();
+    if (!p || useWebGpuCanvas()) {
+      return { padding: "0px", background: "transparent" };
+    }
+    const pad = Math.round((p.frame.padding_px ?? 48) * 0.4);
+    const bg = p.frame.background;
+    if (bg.kind === "gradient") {
+      const stops = (bg.stops ?? [])
+        .map((s) => `${s.color} ${Math.round(s.offset * 100)}%`)
+        .join(", ");
+      return {
+        padding: `${pad}px`,
+        background: `linear-gradient(${bg.angle_deg}deg, ${stops || "#121316 0%, #27282e 100%"})`,
+      };
+    }
+    if (bg.kind === "image" && bg.path) {
+      return {
+        padding: `${pad}px`,
+        "background-color": "#141416",
+        "background-image": `url("${bg.path.replaceAll('"', '\\"')}")`,
+        "background-size": "cover",
+        "background-position": "center",
+      };
+    }
+    return {
+      padding: `${pad}px`,
+      "background-color": activeFrameBgColor(),
+    };
+  });
+
+  const ensureBitmapCursorLoaded = (
+    pngFile: string,
+    hotspotX: number,
+    hotspotY: number,
+  ): DecodedCursorBitmap | null => {
+    const existing = decodedCursorBitmaps.get(pngFile);
+    if (existing) return existing;
+    const url = cursorBitmapUrls()[pngFile];
+    if (!url || pendingCursorBitmapFetches.has(pngFile)) return null;
+    pendingCursorBitmapFetches.add(pngFile);
+    void decodeImageUrlToRgba(url, true)
+      .then(({ width, height, rgba }) => {
+        decodedCursorBitmaps.set(pngFile, {
+          key: `bmp:${pngFile}`,
+          width,
+          height,
+          hotspotNormX: hotspotX / Math.max(1, width),
+          hotspotNormY: hotspotY / Math.max(1, height),
+          rgbaPremul: rgba,
+        });
+        setBgImageReadyTick((n) => n + 1);
+      })
+      .catch(() => {})
+      .finally(() => {
+        pendingCursorBitmapFetches.delete(pngFile);
+      });
+    return null;
+  };
+
+  const getAutoZoomWasm = (): Promise<MotionCoreWasm> => {
+    if (!autoZoomWasmPromise) {
+      autoZoomWasmPromise = MotionCoreWasm.instantiate();
+    }
+    return autoZoomWasmPromise;
+  };
+
+  const applyAutoZoomChange = (
+    patch: Partial<AutoZoomSettings>,
+    label: string,
+    mergeKey?: string,
+  ) => {
+    const cur = project();
+    const ws = workspace();
+    if (!cur || !ws) return;
+    const nextAuto: AutoZoomSettings = { ...cur.zoom.auto, ...patch };
+    const triggers = extractAutoZoomTriggersFromTimeline(
+      telemetryTimeline(),
+      durationUs(),
+      ws.click_timestamps_us ?? [],
+      sourceDims(),
+    );
+    void getAutoZoomWasm().then((wasm) => {
+      const latest = project();
+      if (!latest) return;
+      const generated = wasm.generateAutoZoomSegments(
+        triggers,
+        latest.zoom.segments,
+        durationUs(),
+        nextAuto,
+        sourceDims(),
+        exportDims(),
+      );
+      dispatchCommand(
+        regenerateAutoZoomCommand(patch, generated, label, mergeKey),
+      );
+    });
+  };
+
+  const dispatchCommand = (cmd: EditorCommand) => {
+    const cur = project();
+    if (!cur) return;
+    const next = history.execute(cur, cmd);
+    setProject(next);
+    setHistoryTick((t) => t + 1);
+    autosaver.schedule(next);
+  };
+
+  const performUndo = () => {
+    const cur = project();
+    if (!cur) return;
+    const prev = history.undo(cur);
+    if (!prev) return;
+    setProject(prev);
+    setHistoryTick((t) => t + 1);
+    autosaver.schedule(prev);
+  };
+
+  const performRedo = () => {
+    const cur = project();
+    if (!cur) return;
+    const next = history.redo(cur);
+    if (!next) return;
+    setProject(next);
+    setHistoryTick((t) => t + 1);
+    autosaver.schedule(next);
+  };
+
+  const flushSave = async () => {
+    const cur = project();
+    if (!cur) return;
+    await autosaver.flushNow(cur);
+  };
+
+  const stopSyntheticPlayback = () => {
+    if (syntheticPlayRafId !== null) {
+      cancelAnimationFrame(syntheticPlayRafId);
+      syntheticPlayRafId = null;
+    }
+  };
+
+  const disposePreviewEngine = () => {
+    stopSyntheticPlayback();
+    previewController?.dispose();
+    previewController = null;
+    audioEngine.pause();
+  };
+
+  const attachWebCodecsPipeline = async (
+    recordingFolder: string,
+    preferProxy: boolean,
+  ) => {
+    disposePreviewEngine();
+    setUseWebGpuCanvas(false);
+    setProxyNotice(null);
+
+    if (!tauri || !isWebGpuAvailable() || typeof VideoDecoder === "undefined") {
+      setPipelineBadge(tauri ? "HTML5 Fallback" : "Synthetic");
+      return;
+    }
+
+    try {
+      const idx = await invokeCommand<PreviewIndexPayload>(
+        "load_preview_index",
+        {
+          recordingFolder,
+          useProxy: preferProxy,
+        },
+      );
+      const support = await checkWebCodecsSupport(
+        {
+          codec: idx.codec,
+          codedWidth: idx.width,
+          codedHeight: idx.height,
+          description: decodeBase64ToBytes(idx.description_b64),
+        },
+        !preferProxy && forceProxyMode,
+      );
+
+      if (!support.supported && support.needsProxy && !preferProxy) {
+        if (idx.proxy_status.state === "ready") {
+          await attachWebCodecsPipeline(recordingFolder, true);
+          return;
+        }
+        setProxyNotice(
+          "Codec unsupported by WebCodecs — generating H.264 preview proxy in background…",
+        );
+        setPipelineBadge("Generating Proxy…");
+        const status = await invokeCommand<{ state: string }>(
+          "ensure_preview_proxy",
+          { recordingFolder },
+        );
+        if (status.state === "ready") {
+          await attachWebCodecsPipeline(recordingFolder, true);
+        }
+        return;
+      }
+
+      if (!support.supported) {
+        setPipelineBadge("HTML5 Fallback");
+        return;
+      }
+
+      setUseWebGpuCanvas(true);
+      await Promise.resolve();
+      const canvas = webgpuCanvasRef;
+      if (!canvas) return;
+      canvas.width = Math.max(1, Math.min(idx.width, 1920));
+      canvas.height = Math.max(1, Math.min(idx.height, 1080));
+
+      if (!gpuRenderer) {
+        gpuRenderer = await WebGpuPreviewRenderer.create(canvas);
+      }
+      await audioEngine.loadTracks(idx.audio_tracks, project()?.audio ?? null);
+
+      const ctrl = new WebCodecsPreviewController(
+        idx,
+        gpuRenderer,
+        canvas,
+        audioEngine,
+        (tUs) => setCurrentTimeUs(tUs),
+        () => {
+          const dims = sourceDims();
+          const p = project();
+          const tracks = bakedTracks();
+          const tUs = currentTimeUs();
+          const allowUpscale = Boolean(p?.zoom.auto.allow_upscaling);
+          const upscaleMode = allowUpscale ? "fsr1_easu_rcas" : "catmull_rom";
+          const frameCfg = p?.frame;
+          const paddingPx = frameCfg?.padding_px ?? 0;
+          const cornerRadiusPx = frameCfg?.corner_radius_px ?? 0;
+          const shadow = frameCfg
+            ? {
+                blur: frameCfg.shadow.blur,
+                opacity: frameCfg.shadow.opacity,
+                offsetY: frameCfg.shadow.offset_y,
+              }
+            : undefined;
+          const background = frameCfg?.background;
+
+          if (!tracks || tracks.durationMs <= 0) {
+            return {
+              zoomScale: 1.0,
+              centerNormX: 0.5,
+              centerNormY: 0.5,
+              paddingPx,
+              cornerRadiusPx,
+              shadow,
+              background,
+              isStatic: true,
+              upscaleMode,
+            };
+          }
+          const sample = sampleBakedMotionAtUs(tracks, tUs);
+          const staticHold = !isPlaying() || isCameraStaticHold(tracks, tUs);
+          const zoomScale = Math.max(1.0, sample.camZoom);
+
+          let cursor: CompositorCursorInput | undefined;
+          const activeShape = resolveActiveCursorShape(
+            telemetryTimeline(),
+            tUs,
+          );
+          if (activeShape.visible && sample.cursorAlpha > 1e-4) {
+            const wantBitmap = p?.cursor.renderer === "bitmap";
+            const bmp =
+              wantBitmap && activeShape.shapeDef?.png_file
+                ? ensureBitmapCursorLoaded(
+                    activeShape.shapeDef.png_file,
+                    activeShape.shapeDef.hotspot_x,
+                    activeShape.shapeDef.hotspot_y,
+                  )
+                : null;
+            if (bmp) {
+              cursor = {
+                srcX: sample.cursorX,
+                srcY: sample.cursorY,
+                baseSizeSrcPx: Math.max(bmp.width, bmp.height),
+                scale: sample.cursorScale,
+                alpha: sample.cursorAlpha,
+                hotspotNormX: bmp.hotspotNormX,
+                hotspotNormY: bmp.hotspotNormY,
+                uvRect: [0, 0, 1, 1],
+                isPremultiplied: true,
+                textureKey: bmp.key,
+                textureWidth: bmp.width,
+                textureHeight: bmp.height,
+                textureRgba: bmp.rgbaPremul,
+              };
+            } else if (cursorAtlasWasm) {
+              const effPx = computeEffectiveCursorPx(
+                dims.width,
+                dims.height,
+                Math.max(1, canvas.width),
+                Math.max(1, canvas.height),
+                zoomScale,
+                paddingPx,
+                VECTOR_CURSOR_VIEWBOX_PX,
+                sample.cursorScale,
+              );
+              const atlas = cursorAtlasWasm.getOrRasterizeAtlas(effPx);
+              const slot = atlas.slots[activeShape.vectorKind];
+              cursor = {
+                srcX: sample.cursorX,
+                srcY: sample.cursorY,
+                baseSizeSrcPx: VECTOR_CURSOR_VIEWBOX_PX,
+                scale: sample.cursorScale,
+                alpha: sample.cursorAlpha,
+                hotspotNormX: slot.hotspotNormX,
+                hotspotNormY: slot.hotspotNormY,
+                uvRect: slot.uvRect,
+                isPremultiplied: true,
+                textureKey: `vec:${atlas.bucketPx}`,
+                textureWidth: atlas.width,
+                textureHeight: atlas.height,
+                textureRgba: atlas.rgbaPremul,
+              };
+            }
+          }
+
+          let ripple: CompositorRippleInput | undefined;
+          if (p?.cursor.ripple.enabled && sample.rippleAlpha > 1e-4) {
+            ripple = {
+              srcX: sample.rippleX,
+              srcY: sample.rippleY,
+              radiusSrcPx: Math.max(
+                1,
+                p.cursor.ripple.radius * sample.rippleProgress,
+              ),
+              alpha: sample.rippleAlpha,
+            };
+          }
+
+          return {
+            zoomScale,
+            centerNormX: sample.camCx / Math.max(1, dims.width),
+            centerNormY: sample.camCy / Math.max(1, dims.height),
+            paddingPx,
+            cornerRadiusPx,
+            shadow,
+            background,
+            cursor,
+            ripple,
+            isStatic: staticHold,
+            upscaleMode,
+          };
+        },
+        () => project()?.edits ?? [],
+      );
+      await ctrl.init(support.hardware ? "prefer-hardware" : "prefer-software");
+      previewController = ctrl;
+      setPipelineBadge(
+        idx.is_proxy
+          ? "WebGPU · H.264 Proxy"
+          : `WebGPU · ${support.hardware ? "HW" : "SW"} ${idx.codec.split(".")[0]}`,
+      );
+      await ctrl.seekToUs(0);
+    } catch {
+      setUseWebGpuCanvas(false);
+      setPipelineBadge("HTML5 Fallback");
+    }
+  };
+
+  const loadRecordingProject = async (recordingFolder: string) => {
+    await autosaver.flushNow();
+    disposePreviewEngine();
+    setLoading(true);
+    setErrorMsg(null);
+    setIsPlaying(false);
+    setCurrentTimeUs(0);
+
+    try {
+      const ws = await invokeCommand<EditorProjectWorkspace>(
+        "load_editor_project",
+        { recordingFolder },
+      );
+      history.reset();
+      history.markSaved();
+      setWorkspace(ws);
+      setProject(ws.project);
+      setTelemetryTimeline(null);
+      setCursorBitmapUrls({});
+      decodedCursorBitmaps.clear();
+      setSelection({ kind: "clip" });
+      setSaveStatus("saved");
+      setSaveError(null);
+      setHistoryTick((t) => t + 1);
+      if (tauri) {
+        void invokeCommand<TelemetryDebugSession>(
+          "load_telemetry_debug_session",
+          { folder: ws.recording_folder },
+        )
+          .then((session) => {
+            if (workspace()?.recording_folder === ws.recording_folder) {
+              setTelemetryTimeline(session.timeline ?? null);
+              setCursorBitmapUrls(session.cursor_bitmap_urls ?? {});
+            }
+          })
+          .catch(() => {});
+      }
+      await attachWebCodecsPipeline(ws.recording_folder, false);
+    } catch (err) {
+      setErrorMsg(String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const initializeWorkspace = async (initialFolder: string | null) => {
+    if (!tauri) {
+      const demo = createSyntheticEditorWorkspace();
+      history.reset();
+      history.markSaved();
+      setWorkspace(demo);
+      setProject(demo.project);
+      setRecordings([
+        {
+          folder: demo.recording_folder,
+          name: "rec_2026-12-05_demo (synthetic)",
+          active_duration_ms: Math.round(demo.duration_us / 1000),
+          has_video: false,
+          has_telemetry: true,
+          target_kind: "display",
+          width: 2560,
+          height: 1440,
+        },
+      ]);
+      setHistoryTick((t) => t + 1);
+      return;
+    }
+
+    try {
+      const list =
+        await invokeCommand<RecordingFolderSummary[]>("list_recordings");
+      setRecordings(list);
+      const target = initialFolder?.trim() || list[0]?.folder;
+      if (target) {
+        await loadRecordingProject(target);
+      }
+    } catch (err) {
+      setErrorMsg(String(err));
+    }
+  };
+
+  createEffect(() => {
+    const p = project();
+    const ws = workspace();
+    if (!p || !ws) return;
+    const timeline = telemetryTimeline();
+    const dims = sourceDims();
+    const durationMs = Math.max(
+      1,
+      Math.min(600_000, Math.round(durationUs() / 1000)),
+    );
+    const config = cursorSettingsToBakeConfig(p.cursor);
+
+    let input: CursorBakeInput;
+    if (timeline && timeline.move_t_us.length > 0) {
+      const moveLen = Math.min(
+        timeline.move_t_us.length,
+        timeline.move_x.length,
+        timeline.move_y.length,
+      );
+      const moveTUs = new BigUint64Array(moveLen);
+      const moveX = new Float32Array(moveLen);
+      const moveY = new Float32Array(moveLen);
+      for (let i = 0; i < moveLen; i += 1) {
+        moveTUs[i] = BigInt(Math.max(0, Math.round(timeline.move_t_us[i])));
+        moveX[i] = timeline.move_x[i];
+        moveY[i] = timeline.move_y[i];
+      }
+
+      const gaps: Array<{ startUs: bigint; endUs: bigint }> = [];
+      for (const m of timeline.markers) {
+        if (m.marker.kind === "hook_gap") {
+          const durMs = Number(m.marker.metadata?.duration_ms ?? 0);
+          if (Number.isFinite(durMs) && durMs > 0) {
+            const startUs = BigInt(Math.max(0, Math.round(m.t_us)));
+            gaps.push({
+              startUs,
+              endUs: startUs + BigInt(Math.round(durMs)) * 1000n,
+            });
+          }
+        }
+      }
+      const gapStartUs = new BigUint64Array(gaps.length);
+      const gapEndUs = new BigUint64Array(gaps.length);
+      for (let i = 0; i < gaps.length; i += 1) {
+        gapStartUs[i] = gaps[i].startUs;
+        gapEndUs[i] = gaps[i].endUs;
+      }
+
+      const downs = timeline.buttons.filter((b) => b.action === "down");
+      const clickTUs = new BigUint64Array(downs.length);
+      const clickX = new Float32Array(downs.length);
+      const clickY = new Float32Array(downs.length);
+      for (let i = 0; i < downs.length; i += 1) {
+        clickTUs[i] = BigInt(Math.max(0, Math.round(downs[i].t_us)));
+        clickX[i] = downs[i].x;
+        clickY[i] = downs[i].y;
+      }
+
+      input = {
+        moveTUs,
+        moveX,
+        moveY,
+        gapStartUs,
+        gapEndUs,
+        clickTUs,
+        clickX,
+        clickY,
+        durationMs,
+        config,
+        zoomSegments: p.zoom.segments,
+        sourceWidth: dims.width,
+        sourceHeight: dims.height,
+      };
+    } else {
+      const steps = Math.max(2, Math.min(240, Math.ceil(durationMs / 250)));
+      const moveTUs = new BigUint64Array(steps);
+      const moveX = new Float32Array(steps);
+      const moveY = new Float32Array(steps);
+      for (let i = 0; i < steps; i += 1) {
+        const frac = i / (steps - 1);
+        moveTUs[i] = BigInt(Math.round(frac * durationMs * 1000));
+        moveX[i] = dims.width * (0.2 + 0.6 * frac);
+        moveY[i] = dims.height * (0.5 + 0.15 * Math.sin(frac * Math.PI * 2));
+      }
+      const clicks = ws.click_timestamps_us ?? [];
+      const clickTUs = new BigUint64Array(clicks.length);
+      const clickX = new Float32Array(clicks.length);
+      const clickY = new Float32Array(clicks.length);
+      for (let i = 0; i < clicks.length; i += 1) {
+        const frac = Math.min(
+          1,
+          Math.max(0, clicks[i] / Math.max(1, durationMs * 1000)),
+        );
+        clickTUs[i] = BigInt(Math.max(0, Math.round(clicks[i])));
+        clickX[i] = dims.width * (0.2 + 0.6 * frac);
+        clickY[i] = dims.height * (0.5 + 0.15 * Math.sin(frac * Math.PI * 2));
+      }
+      input = {
+        moveTUs,
+        moveX,
+        moveY,
+        gapStartUs: new BigUint64Array(0),
+        gapEndUs: new BigUint64Array(0),
+        clickTUs,
+        clickX,
+        clickY,
+        durationMs,
+        config,
+        zoomSegments: p.zoom.segments,
+        sourceWidth: dims.width,
+        sourceHeight: dims.height,
+      };
+    }
+
+    void motionClient.bake(input).then((tracks) => {
+      if (tracks) {
+        setBakedTracks(tracks);
+      }
+    });
+  });
+
+  const startSyntheticPlayback = () => {
+    stopSyntheticPlayback();
+    const edits = project()?.edits ?? [];
+    const dur = durationUs();
+    const startRes = resolvePlaybackSourceTime(edits, currentTimeUs(), dur);
+    if (startRes.status === "end") {
+      setCurrentTimeUs(getClipTrimBounds(edits, dur).trimInUs);
+    } else if (startRes.status === "skip") {
+      setCurrentTimeUs(startRes.sourceUs);
+    }
+    setIsPlaying(true);
+    syntheticLastPerfMs = performance.now();
+
+    const tick = (nowMs: number) => {
+      const dtUs = Math.max(
+        0,
+        Math.round((nowMs - syntheticLastPerfMs) * 1000),
+      );
+      syntheticLastPerfMs = nowMs;
+      const curEdits = project()?.edits ?? [];
+      const res = resolvePlaybackSourceTime(
+        curEdits,
+        currentTimeUs() + dtUs,
+        durationUs(),
+      );
+      if (res.status === "end") {
+        setCurrentTimeUs(res.sourceUs);
+        setIsPlaying(false);
+        syntheticPlayRafId = null;
+        return;
+      }
+      setCurrentTimeUs(res.sourceUs);
+      syntheticPlayRafId = requestAnimationFrame(tick);
+    };
+    syntheticPlayRafId = requestAnimationFrame(tick);
+  };
+
+  const togglePlay = () => {
+    if (previewController) {
+      if (previewController.isPlaying()) {
+        previewController.pause();
+        setIsPlaying(false);
+      } else {
+        void previewController.play();
+        setIsPlaying(true);
+      }
+      return;
+    }
+    if (videoRef && workspace()?.media_url) {
+      if (videoRef.paused) {
+        const edits = project()?.edits ?? [];
+        const dur = durationUs();
+        const res = resolvePlaybackSourceTime(edits, currentTimeUs(), dur);
+        const startUs =
+          res.status === "end"
+            ? getClipTrimBounds(edits, dur).trimInUs
+            : res.sourceUs;
+        if (Math.abs(startUs - currentTimeUs()) > 1_000) {
+          videoRef.currentTime = startUs / 1_000_000;
+          setCurrentTimeUs(startUs);
+        }
+        void videoRef.play();
+        setIsPlaying(true);
+      } else {
+        videoRef.pause();
+        setIsPlaying(false);
+      }
+    } else if (isPlaying()) {
+      stopSyntheticPlayback();
+      setIsPlaying(false);
+    } else {
+      startSyntheticPlayback();
+    }
+  };
+
+  const seekToUs = (nextUs: number) => {
+    const clamped = Math.max(0, Math.min(durationUs(), Math.round(nextUs)));
+    setCurrentTimeUs(clamped);
+    if (previewController) {
+      void previewController.seekToUs(clamped);
+      if (previewController.isPlaying() && audioEngine.hasTracks()) {
+        void audioEngine.playFrom(clamped);
+      }
+      return;
+    }
+    if (videoRef && workspace()?.media_url) {
+      videoRef.currentTime = clamped / 1_000_000;
+    }
+  };
+
+  const addManualZoomAtPlayhead = () => {
+    const p = project();
+    if (!p) return;
+    const total = durationUs();
+    const startUs = Math.min(currentTimeUs(), Math.max(0, total - 1_500_000));
+    const endUs = Math.min(total, startUs + 2_000_000);
+    const id = `seg-manual-${Date.now()}`;
+    const initialScale = clampZoomScaleToLossless(
+      p.zoom.auto.scale,
+      losslessZoomLimit(),
+      p.zoom.auto.allow_upscaling,
+    );
+    dispatchCommand(
+      addZoomSegmentCommand({
+        id,
+        origin: "manual",
+        edited: true,
+        start_us: startUs,
+        end_us: Math.max(startUs + 250_000, endUs),
+        scale: initialScale,
+        target: { kind: "follow_cursor", dead_zone: 48 },
+        ease_in: { ...p.zoom.auto.ease_in },
+        ease_out: { ...p.zoom.auto.ease_out },
+      }),
+    );
+    setSelection({ kind: "zoom_segment", id });
+  };
+
+  const stopSyntheticExport = () => {
+    if (syntheticExportTimer !== null) {
+      clearInterval(syntheticExportTimer);
+      syntheticExportTimer = null;
+    }
+  };
+
+  const startExportJob = async (options: {
+    preset: ExportPresetId;
+    width: number;
+    height: number;
+    fps: number;
+    quality: number;
+    gifMaxWidth?: number;
+    fileName: string;
+  }) => {
+    const ws = workspace();
+    const curProject = project();
+    if (!ws || !curProject) return;
+    setExportToast(null);
+    await flushSave();
+
+    if (tauri) {
+      const status = await invokeCommand<ExportJobStatus>("start_export", {
+        req: {
+          recording_folder: ws.recording_folder,
+          project: curProject,
+          preset: options.preset,
+          output_width: options.width,
+          output_height: options.height,
+          fps: options.fps,
+          quality: options.quality,
+          gif_max_width: options.gifMaxWidth,
+          file_name: options.fileName,
+        },
+      });
+      setExportStatus(status);
+      return;
+    }
+
+    stopSyntheticExport();
+    const spec = getExportPreset(options.preset);
+    const jobId = syntheticExportJobId++;
+    const totalFrames = Math.max(
+      30,
+      Math.round((durationUs() / 1_000_000) * options.fps),
+    );
+    const estBytes = estimateExportFileSizeBytes({
+      presetId: options.preset,
+      width: options.width,
+      height: options.height,
+      fps: options.fps,
+      durationUs: durationUs(),
+      quality: options.quality,
+      hasAudio: !spec.muted,
+      gifMaxWidth: options.gifMaxWidth,
+    });
+    const outName = `${options.fileName}.${spec.containerExt}`;
+    const startMs = Date.now();
+    const baseStatus: ExportJobStatus = {
+      job_id: jobId,
+      phase: "running",
+      recording_folder: ws.recording_folder,
+      output_path: `synthetic://exports/${outName}`,
+      output_dir: "synthetic://exports",
+      file_name: outName,
+      preset: spec.id,
+      preset_label: spec.label,
+      width: options.width,
+      height: options.height,
+      fps: options.fps,
+      frames_rendered: 0,
+      frames_encoded: 0,
+      total_frames: totalFrames,
+      progress_pct: 0,
+      elapsed_ms: 0,
+      eta_ms: null,
+      bytes_written: null,
+      has_audio: !spec.muted,
+      audio_rnnoise_applied:
+        !spec.muted &&
+        !curProject.audio.tracks.mic.muted &&
+        curProject.audio.tracks.mic.denoise_rnnoise,
+    };
+    setExportStatus(baseStatus);
+
+    let step = 0;
+    const totalSteps = 24;
+    syntheticExportTimer = setInterval(() => {
+      step += 1;
+      const elapsedMs = Date.now() - startMs;
+      if (step >= totalSteps) {
+        stopSyntheticExport();
+        setExportStatus((prev) => ({
+          ...prev,
+          phase: "completed",
+          frames_rendered: totalFrames,
+          frames_encoded: totalFrames,
+          progress_pct: 100,
+          elapsed_ms: elapsedMs,
+          eta_ms: 0,
+          bytes_written: estBytes,
+        }));
+        return;
+      }
+      const framesDone = Math.round((totalFrames * step) / totalSteps);
+      const pct = (framesDone / totalFrames) * 100;
+      setExportStatus((prev) => ({
+        ...prev,
+        frames_rendered: Math.min(totalFrames, framesDone + 2),
+        frames_encoded: framesDone,
+        progress_pct: pct,
+        elapsed_ms: elapsedMs,
+        eta_ms: computeExportEtaMs(framesDone, totalFrames, elapsedMs),
+      }));
+    }, 120);
+  };
+
+  const cancelExportJob = async () => {
+    if (tauri) {
+      try {
+        const status = await invokeCommand<ExportJobStatus>("cancel_export");
+        setExportStatus(status);
+      } catch (err) {
+        setErrorMsg(String(err));
+      }
+      return;
+    }
+    stopSyntheticExport();
+    setExportStatus((prev) => ({
+      ...prev,
+      phase: "cancelled",
+      eta_ms: null,
+      bytes_written: null,
+      error: undefined,
+    }));
+  };
+
+  const revealExportOutput = async (outputPath: string) => {
+    if (!outputPath) return;
+    if (tauri) {
+      await invokeCommand("reveal_export_output", { path: outputPath }).catch(
+        (err) => setErrorMsg(String(err)),
+      );
+      return;
+    }
+    setExportToast(`Export saved to ${outputPath}`);
+  };
+
+  const openDebugViewer = async () => {
+    const folder = workspace()?.recording_folder;
+    if (!tauri) {
+      window.open("/?view=debug-viewer", "_blank", "noopener");
+      return;
+    }
+    if (folder) {
+      await invokeCommand("open_telemetry_debug_viewer", { folder }).catch(
+        (err) => setErrorMsg(String(err)),
+      );
+    }
+  };
+
+  const saveStatusLabel = createMemo(() => {
+    const s = saveStatus();
+    if (s === "saving") return "Saving…";
+    if (s === "dirty") return "Unsaved";
+    if (s === "error") return "Save failed";
+    return "Saved";
+  });
+
+  createEffect(() => {
+    const mix = project()?.audio;
+    if (mix) {
+      audioEngine.applyMix(mix);
+    }
+  });
+
+  createEffect(() => {
+    const bg = project()?.frame.background;
+    if (!gpuRenderer) return;
+    if (bg?.kind !== "image" || !bg.path.trim()) {
+      if (loadedBgImageUrl !== null) {
+        loadedBgImageUrl = null;
+        gpuRenderer.clearBackgroundImage();
+        setBgImageReadyTick((n) => n + 1);
+      }
+      return;
+    }
+    const rawPath = bg.path.trim();
+    if (rawPath === loadedBgImageUrl) return;
+    loadedBgImageUrl = rawPath;
+    void (async () => {
+      try {
+        const fetchUrl =
+          rawPath.startsWith("data:") ||
+          rawPath.startsWith("blob:") ||
+          rawPath.startsWith("http://") ||
+          rawPath.startsWith("https://")
+            ? rawPath
+            : tauri
+              ? await invokeCommand<string>("register_background_image", {
+                  path: rawPath,
+                })
+              : rawPath;
+        const { width, height, rgba } = await decodeImageUrlToRgba(
+          fetchUrl,
+          false,
+        );
+        if (loadedBgImageUrl === rawPath && gpuRenderer) {
+          gpuRenderer.setBackgroundImage(rawPath, width, height, rgba);
+          setBgImageReadyTick((n) => n + 1);
+        }
+      } catch {}
+    })();
+  });
+
+  createEffect(() => {
+    void bakedTracks();
+    void project()?.zoom.auto.allow_upscaling;
+    void project()?.frame;
+    void project()?.cursor;
+    void cursorAtlasReady();
+    void bgImageReadyTick();
+    if (previewController && !previewController.isPlaying()) {
+      previewController.rerender(true);
+    }
+  });
+
+  onMount(() => {
+    void RenderCursorAtlasWasm.instantiate()
+      .then((wasm) => {
+        cursorAtlasWasm = wasm;
+        setCursorAtlasReady(true);
+      })
+      .catch(() => {});
+
+    const params = new URLSearchParams(window.location.search);
+    void initializeWorkspace(params.get("folder"));
+
+    const unlisteners: Array<() => void> = [];
+    if (tauri) {
+      void listenEvent<string>("recorder://editor-open-recording", (folder) => {
+        void loadRecordingProject(folder);
+      }).then((fn) => unlisteners.push(fn));
+
+      void listenEvent<ProxyStatusEvent>("recorder://proxy-status", (ev) => {
+        const ws = workspace();
+        if (!ws || ev.recording_folder !== ws.recording_folder) return;
+        if (ev.status.state === "ready") {
+          setProxyNotice(null);
+          void attachWebCodecsPipeline(ws.recording_folder, true);
+        } else if (ev.status.state === "failed") {
+          setProxyNotice(`Preview proxy failed: ${ev.status.error}`);
+        }
+      }).then((fn) => unlisteners.push(fn));
+
+      void listenEvent<ExportJobStatus>("recorder://export-status", (ev) => {
+        setExportStatus(ev);
+      }).then((fn) => unlisteners.push(fn));
+
+      void invokeCommand<ExportJobStatus>("get_export_status")
+        .then((status) => {
+          if (status.phase !== "idle") {
+            setExportStatus(status);
+          }
+        })
+        .catch(() => {});
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (showExportDialog()) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      const tag = target?.tagName;
+      const isTextField =
+        tag === "TEXTAREA" ||
+        target?.isContentEditable ||
+        (tag === "INPUT" &&
+          ["text", "number", "search", "url"].includes(
+            (target as HTMLInputElement).type.toLowerCase(),
+          ));
+      const key = e.key.toLowerCase();
+      if (!isTextField && key === "z" && !e.shiftKey) {
+        e.preventDefault();
+        performUndo();
+        return;
+      }
+      if (!isTextField && (key === "y" || (e.shiftKey && key === "z"))) {
+        e.preventDefault();
+        performRedo();
+        return;
+      }
+      if (key === "s") {
+        e.preventDefault();
+        void flushSave();
+        return;
+      }
+      if (key === "e" && project()) {
+        e.preventDefault();
+        setShowExportDialog(true);
+        return;
+      }
+    };
+
+    const onBeforeUnload = () => {
+      void flushSave();
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("beforeunload", onBeforeUnload);
+
+    onCleanup(() => {
+      void flushSave();
+      autosaver.cancel();
+      stopSyntheticExport();
+      disposePreviewEngine();
+      gpuRenderer?.destroy();
+      gpuRenderer = null;
+      audioEngine.dispose();
+      motionClient.dispose();
+      if (autoZoomWasmPromise) {
+        void autoZoomWasmPromise.then((w) => w.dispose());
+        autoZoomWasmPromise = null;
+      }
+      for (const fn of unlisteners) {
+        fn();
+      }
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+    });
+  });
+
+  return (
+    <main class="editor-shell">
+      <header class="editor-toolbar glass-surface">
+        <div class="editor-toolbar__left">
+          <h1 class="editor-toolbar__title">Recorder</h1>
+          <Show when={recordings().length > 0}>
+            <select
+              class="debug-viewer__select"
+              aria-label="Open recording project"
+              value={workspace()?.recording_folder ?? ""}
+              onChange={(e) => {
+                const folder = e.currentTarget.value;
+                if (folder && tauri) void loadRecordingProject(folder);
+              }}
+            >
+              <For each={recordings()}>
+                {(rec) => (
+                  <option value={rec.folder}>
+                    {rec.name} ({rec.width}×{rec.height})
+                  </option>
+                )}
+              </For>
+            </select>
+          </Show>
+          <Show when={workspace()}>
+            <span class="editor-toolbar__meta tabular-nums">
+              {sourceDims().width}×{sourceDims().height} &middot;{" "}
+              {formatLosslessZoom(
+                sourceDims().width,
+                sourceDims().height,
+                exportDims().width,
+                exportDims().height,
+              )}{" "}
+              &middot; {pipelineBadge()}
+            </span>
+          </Show>
+        </div>
+
+        <div class="editor-toolbar__right">
+          <button
+            type="button"
+            class="bar-chip"
+            disabled={!canUndo()}
+            title={
+              undoLabel() ? `Undo ${undoLabel()} (Ctrl+Z)` : "Undo (Ctrl+Z)"
+            }
+            onClick={performUndo}
+          >
+            <UndoIcon size={20} />
+            <span>Undo</span>
+          </button>
+          <button
+            type="button"
+            class="bar-chip"
+            disabled={!canRedo()}
+            title={
+              redoLabel() ? `Redo ${redoLabel()} (Ctrl+Y)` : "Redo (Ctrl+Y)"
+            }
+            onClick={performRedo}
+          >
+            <RedoIcon size={20} />
+            <span>Redo</span>
+          </button>
+          <button
+            type="button"
+            class="bar-chip"
+            title="Save project now (Ctrl+S)"
+            onClick={() => void flushSave()}
+          >
+            {saveStatusLabel()}
+          </button>
+          <button
+            type="button"
+            class="bar-chip"
+            onClick={() => void openDebugViewer()}
+          >
+            Telemetry
+          </button>
+          <Show
+            when={!showExportDialog() && isExportActive(exportStatus().phase)}
+          >
+            <button
+              type="button"
+              class="bar-chip bar-chip--bg-export tabular-nums"
+              title="Background export running — click to view progress"
+              onClick={() => setShowExportDialog(true)}
+            >
+              <ExportIcon size={20} active />
+              <span>
+                {exportStatus().phase === "cancelling"
+                  ? "Cancelling…"
+                  : `Exporting ${Math.round(exportStatus().progress_pct)}% · ${formatEtaMs(exportStatus().eta_ms)}`}
+              </span>
+            </button>
+          </Show>
+          <Show
+            when={!showExportDialog() && exportStatus().phase === "completed"}
+          >
+            <button
+              type="button"
+              class="bar-chip"
+              title={`Open ${exportStatus().file_name} in Explorer`}
+              onClick={() =>
+                void revealExportOutput(exportStatus().output_path)
+              }
+            >
+              Open Folder
+            </button>
+          </Show>
+          <button
+            type="button"
+            class="bar-chip bar-chip--export"
+            aria-pressed={showExportDialog()}
+            disabled={!project()}
+            title="Open export dialog (Ctrl+E)"
+            onClick={() => setShowExportDialog(true)}
+          >
+            <ExportIcon
+              size={20}
+              active={
+                showExportDialog() || isExportActive(exportStatus().phase)
+              }
+            />
+            <span>Export</span>
+          </button>
+        </div>
+      </header>
+
+      <Show when={exportToast()}>
+        {(msg) => (
+          <output class="notice-row glass-surface notice-row--info">
+            <span>{msg()}</span>
+            <button
+              type="button"
+              class="notice-row__action"
+              onClick={() => setExportToast(null)}
+            >
+              Dismiss
+            </button>
+          </output>
+        )}
+      </Show>
+
+      <Show when={errorMsg() || saveError()}>
+        <div class="notice-row glass-surface notice-row--critical" role="alert">
+          <span>{errorMsg() ?? saveError()}</span>
+        </div>
+      </Show>
+
+      <Show when={proxyNotice()}>
+        {(msg) => (
+          <output class="notice-row glass-surface notice-row--info">
+            <span>{msg()}</span>
+          </output>
+        )}
+      </Show>
+
+      <div class="editor-body">
+        <div class="editor-main">
+          <section class="editor-preview" aria-label="Video preview">
+            <Show
+              when={workspace() && project()}
+              fallback={
+                <p class="debug-viewer__empty">
+                  {loading()
+                    ? "Loading project workspace…"
+                    : "No recordings found yet. Record a clip to open the editor."}
+                </p>
+              }
+            >
+              <div class="editor-preview__frame" style={fallbackFrameBgStyle()}>
+                <div
+                  class="editor-preview__content"
+                  style={
+                    useWebGpuCanvas()
+                      ? { "border-radius": "0px", "box-shadow": "none" }
+                      : {
+                          "border-radius": `${project()?.frame.corner_radius_px ?? 12}px`,
+                          "box-shadow": `0 ${project()?.frame.shadow.offset_y ?? 12}px ${project()?.frame.shadow.blur ?? 32}px rgba(0, 0, 0, ${project()?.frame.shadow.opacity ?? 0.45})`,
+                        }
+                  }
+                >
+                  <Show
+                    when={useWebGpuCanvas()}
+                    fallback={
+                      <Show
+                        when={workspace()?.media_url}
+                        fallback={
+                          <div class="editor-preview__placeholder tabular-nums">
+                            <span>
+                              {sourceDims().width} × {sourceDims().height}{" "}
+                              Source
+                            </span>
+                            <span class="editor-preview__placeholder-sub">
+                              Non-destructive preview ·{" "}
+                              {formatTimecodeUs(currentTimeUs())}
+                            </span>
+                          </div>
+                        }
+                      >
+                        {(url) => (
+                          <video
+                            ref={videoRef}
+                            class="editor-preview__video"
+                            src={url()}
+                            preload="auto"
+                            muted
+                            playsinline
+                            onTimeUpdate={(e) => {
+                              const rawUs = Math.round(
+                                e.currentTarget.currentTime * 1_000_000,
+                              );
+                              if (!e.currentTarget.paused) {
+                                const res = resolvePlaybackSourceTime(
+                                  project()?.edits ?? [],
+                                  rawUs,
+                                  durationUs(),
+                                );
+                                if (res.status === "end") {
+                                  e.currentTarget.pause();
+                                  e.currentTarget.currentTime =
+                                    res.sourceUs / 1_000_000;
+                                  setCurrentTimeUs(res.sourceUs);
+                                  setIsPlaying(false);
+                                  return;
+                                }
+                                if (res.status === "skip") {
+                                  e.currentTarget.currentTime =
+                                    res.sourceUs / 1_000_000;
+                                  setCurrentTimeUs(res.sourceUs);
+                                  return;
+                                }
+                              }
+                              setCurrentTimeUs(rawUs);
+                            }}
+                            onPlay={() => setIsPlaying(true)}
+                            onPause={() => setIsPlaying(false)}
+                            onEnded={() => setIsPlaying(false)}
+                          />
+                        )}
+                      </Show>
+                    }
+                  >
+                    <canvas
+                      ref={webgpuCanvasRef}
+                      class="editor-preview__video"
+                      aria-label="WebGPU compositor preview canvas"
+                    />
+                  </Show>
+                </div>
+              </div>
+            </Show>
+          </section>
+
+          <Timeline
+            keyboardDisabled={showExportDialog()}
+            durationUs={durationUs()}
+            frameRateHint={workspace()?.frame_rate_hint ?? 60}
+            currentTimeUs={currentTimeUs()}
+            isPlaying={isPlaying()}
+            edits={project()?.edits ?? []}
+            zoomSegments={project()?.zoom.segments ?? []}
+            clickTimestampsUs={workspace()?.click_timestamps_us ?? []}
+            losslessZoomLimit={losslessZoomLimit()}
+            selection={selection()}
+            onSelect={setSelection}
+            onTogglePlay={togglePlay}
+            onSeek={seekToUs}
+            onCommitEdits={(label, edits, mergeKey) =>
+              dispatchCommand(updateEditsCommand(label, edits, mergeKey))
+            }
+            onAddZoomAtPlayhead={addManualZoomAtPlayhead}
+            onUpdateZoomSegment={(id, patch, label, mergeKey) =>
+              dispatchCommand(
+                updateZoomSegmentCommand(id, patch, label, mergeKey),
+              )
+            }
+            onDeleteZoomSegment={(id) => {
+              dispatchCommand(removeZoomSegmentCommand(id));
+              if (
+                selection().kind === "zoom_segment" &&
+                (selection() as { kind: "zoom_segment"; id: string }).id === id
+              ) {
+                setSelection({ kind: "clip" });
+              }
+            }}
+          />
+        </div>
+
+        <ContextualInspector
+          project={project()}
+          selection={selection()}
+          durationUs={durationUs()}
+          sourceDims={sourceDims()}
+          exportDims={exportDims()}
+          losslessZoomLimit={losslessZoomLimit()}
+          bakedTracks={bakedTracks()}
+          onDispatch={dispatchCommand}
+          onApplyAutoZoom={applyAutoZoomChange}
+          onSelect={setSelection}
+        />
+      </div>
+
+      <Show when={project() && workspace()}>
+        <ExportDialog
+          open={showExportDialog()}
+          project={project() as ProjectFile}
+          recordingFolder={workspace()?.recording_folder ?? ""}
+          sourceDims={sourceDims()}
+          durationUs={durationUs()}
+          frameRateHint={workspace()?.frame_rate_hint ?? 60}
+          exportStatus={exportStatus()}
+          onClose={() => setShowExportDialog(false)}
+          onUpdateExportSettings={(patch, label) =>
+            dispatchCommand(updateExportCommand(patch, label))
+          }
+          onStartExport={startExportJob}
+          onCancelExport={cancelExportJob}
+          onRevealOutput={revealExportOutput}
+          onResetStatus={() => setExportStatus(createIdleExportStatus())}
+        />
+      </Show>
+    </main>
+  );
+}

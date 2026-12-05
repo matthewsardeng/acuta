@@ -1,0 +1,318 @@
+import {
+  ASSEMBLED_WEB_WGSL,
+  COMPOSITOR_WGSL,
+  PRELUDE_WEB_WGSL,
+} from "virtual:recorder-shaders";
+import { describe, expect, it } from "vitest";
+import { computeAudioTrackSchedule } from "./audioPlayback";
+import type { PreviewSampleMeta } from "./ipc";
+import {
+  checkWebCodecsSupport,
+  computeDecodePlan,
+  findSampleIndexAtTime,
+  parseSampleBatchBinary,
+} from "./previewPlayback";
+import {
+  COMPOSITOR_UNIFORMS_BYTE_SIZE,
+  classifyResamplingRegime,
+  computeCompositorUniforms,
+  isCameraStaticHold,
+  shouldCompensateBt709ExternalTransfer,
+} from "./webgpuPreview";
+
+function makeSamples(count: number, gopSize: number): PreviewSampleMeta[] {
+  const out: PreviewSampleMeta[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const isKf = i % gopSize === 0;
+    out.push({
+      index: i,
+      pts_us: i * 16_667,
+      duration_us: 16_667,
+      is_keyframe: isKf,
+      keyframe_index: i - (i % gopSize),
+    });
+  }
+  return out;
+}
+
+describe("PreviewPlaybackPipeline (M3.2)", () => {
+  it("assembles single-source-of-truth WGSL shaders via Vite virtual module", () => {
+    expect(PRELUDE_WEB_WGSL).toContain("fs_pass0_web");
+    expect(COMPOSITOR_WGSL).toContain("fs_compositor");
+    expect(COMPOSITOR_WGSL).toContain("fs_compositor_linear");
+    expect(COMPOSITOR_WGSL).toContain("fs_rcas");
+    expect(COMPOSITOR_WGSL).toContain("sample_catmull_rom_16tap");
+    expect(COMPOSITOR_WGSL).toContain("sample_fsr1_easu");
+    expect(COMPOSITOR_WGSL).toContain("apply_fsr1_rcas");
+    expect(ASSEMBLED_WEB_WGSL).toContain("fs_pass0_web");
+    expect(ASSEMBLED_WEB_WGSL).toContain("fs_compositor");
+  });
+
+  it("binary-searches frame timestamps and plans hit / incremental / GOP-seek decodes", () => {
+    const samples = makeSamples(90, 30);
+
+    expect(findSampleIndexAtTime(samples, 0)).toBe(0);
+    expect(findSampleIndexAtTime(samples, 500_010)).toBe(30);
+    expect(findSampleIndexAtTime(samples, 510_000)).toBe(30);
+    expect(findSampleIndexAtTime(samples, 9_999_999)).toBe(89);
+
+    expect(computeDecodePlan(samples, 10, 10)).toEqual({
+      kind: "hit",
+      startIndex: 10,
+      endIndex: 10,
+    });
+
+    expect(computeDecodePlan(samples, 10, 14)).toEqual({
+      kind: "incremental",
+      startIndex: 11,
+      endIndex: 14,
+    });
+
+    expect(computeDecodePlan(samples, 10, 42)).toEqual({
+      kind: "seek",
+      startIndex: 30,
+      endIndex: 42,
+    });
+
+    expect(computeDecodePlan(samples, 14, 5)).toEqual({
+      kind: "seek",
+      startIndex: 0,
+      endIndex: 5,
+    });
+  });
+
+  it("parses binary sample batches matching Rust demux wire layout", () => {
+    const buf = new ArrayBuffer(4 + 28 + 3 + 28 + 2);
+    const view = new DataView(buf);
+    const u8 = new Uint8Array(buf);
+    view.setUint32(0, 2, true);
+
+    view.setUint32(4, 0, true);
+    view.setUint8(8, 1);
+    view.setBigUint64(12, 0n, true);
+    view.setBigUint64(20, 16667n, true);
+    view.setUint32(28, 3, true);
+    u8.set([0xaa, 0xbb, 0xcc], 32);
+
+    const off1 = 35;
+    view.setUint32(off1, 1, true);
+    view.setUint8(off1 + 4, 0);
+    view.setBigUint64(off1 + 8, 16667n, true);
+    view.setBigUint64(off1 + 16, 16667n, true);
+    view.setUint32(off1 + 24, 2, true);
+    u8.set([0x11, 0x22], off1 + 28);
+
+    const parsed = parseSampleBatchBinary(buf);
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0].isKeyframe).toBe(true);
+    expect([...parsed[0].data]).toEqual([0xaa, 0xbb, 0xcc]);
+    expect(parsed[1].isKeyframe).toBe(false);
+    expect(parsed[1].ptsUs).toBe(16667);
+    expect([...parsed[1].data]).toEqual([0x11, 0x22]);
+  });
+
+  it("computes exact 256-byte single-matrix CompositorUniforms across all 3 resampling regimes", () => {
+    const down = computeCompositorUniforms(
+      2560,
+      1440,
+      1920,
+      1080,
+      1.0,
+      0.5,
+      0.5,
+      true,
+      11,
+    );
+    expect(down.byteLength).toBe(COMPOSITOR_UNIFORMS_BYTE_SIZE);
+    expect(down[0]).toBe(2560);
+    expect(down[1]).toBe(1440);
+    expect(down[6]).toBe(1920);
+    expect(down[7]).toBe(1080);
+    expect(down[8]).toBeCloseTo(2560 / 1920, 4);
+    expect(down[10]).toBeCloseTo(0, 4);
+    expect(down[11]).toBeCloseTo(2560 / 1920, 4);
+    expect(down[16]).toBe(1.0);
+    expect(down[17]).toBe(11);
+    expect(
+      classifyResamplingRegime(down[11], down[15], true, "catmull_rom"),
+    ).toBe("downscale_mip_catmull_rom");
+
+    const exact1to1 = computeCompositorUniforms(
+      3840,
+      2160,
+      1920,
+      1080,
+      2.0,
+      0.5001,
+      0.5002,
+      true,
+      11,
+    );
+    expect(exact1to1[11]).toBeCloseTo(1.0, 5);
+    expect(exact1to1[15]).toBeCloseTo(1.0, 5);
+    expect(exact1to1[10]).toBe(Math.round(exact1to1[10]));
+    expect(exact1to1[14]).toBe(Math.round(exact1to1[14]));
+    expect(
+      classifyResamplingRegime(
+        exact1to1[11],
+        exact1to1[15],
+        true,
+        "fsr1_easu_rcas",
+      ),
+    ).toBe("static_one_to_one_point");
+
+    const staticDown = computeCompositorUniforms(
+      3840,
+      2160,
+      1920,
+      1080,
+      1.5,
+      0.4321,
+      0.5678,
+      true,
+      11,
+    );
+    const gridX = staticDown[10] / staticDown[11];
+    const gridY = staticDown[14] / staticDown[15];
+    expect(Math.abs(gridX - Math.round(gridX))).toBeLessThan(1e-4);
+    expect(Math.abs(gridY - Math.round(gridY))).toBeLessThan(1e-4);
+
+    const padded = computeCompositorUniforms(
+      3840,
+      2160,
+      1920,
+      1080,
+      2.0,
+      0.5,
+      0.5,
+      true,
+      11,
+      60,
+    );
+    expect(padded[6]).toBe(1707);
+    expect(padded[7]).toBe(960);
+
+    const srcAtTlX = padded[8] * (padded[4] + 0.5) + padded[10];
+    const srcAtTlY = padded[13] * (padded[5] + 0.5) + padded[14];
+    expect(Math.abs(srcAtTlX - (960 + 0.5 * padded[8]))).toBeLessThanOrEqual(
+      padded[8],
+    );
+    expect(Math.abs(srcAtTlY - (540 + 0.5 * padded[13]))).toBeLessThanOrEqual(
+      padded[13],
+    );
+
+    const upDefault = computeCompositorUniforms(
+      3840,
+      2160,
+      1920,
+      1080,
+      3.0,
+      0.5,
+      0.5,
+      true,
+      11,
+      0,
+      "catmull_rom",
+    );
+    expect(upDefault[18]).toBe(0.0);
+    expect(
+      classifyResamplingRegime(
+        upDefault[11],
+        upDefault[15],
+        true,
+        "catmull_rom",
+      ),
+    ).toBe("upscale_catmull_rom");
+
+    const upFsr = computeCompositorUniforms(
+      3840,
+      2160,
+      1920,
+      1080,
+      3.0,
+      0.5,
+      0.5,
+      true,
+      11,
+      0,
+      "fsr1_easu_rcas",
+      0.4,
+    );
+    expect(upFsr[18]).toBe(2.0);
+    expect(upFsr[19]).toBeCloseTo(0.4, 5);
+    expect(
+      classifyResamplingRegime(
+        upFsr[11],
+        upFsr[15],
+        true,
+        "fsr1_easu_rcas",
+        0.4,
+      ),
+    ).toBe("upscale_fsr1_easu_rcas");
+
+    const tracks = {
+      durationMs: 5,
+      camCx: new Float32Array([960, 960, 960, 975, 990]),
+      camCy: new Float32Array([540, 540, 540, 540, 540]),
+      camZoom: new Float32Array([2, 2, 2, 1.8, 1.6]),
+    };
+    expect(isCameraStaticHold(tracks, 1000)).toBe(true);
+    expect(isCameraStaticHold(tracks, 3000)).toBe(false);
+  });
+
+  it("schedules QPC-anchored Web Audio tracks with start_us delay and mid-track seek offset", () => {
+    expect(computeAudioTrackSchedule(100_000, 500_000, 10.0)).toEqual({
+      play: true,
+      delaySec: 0.4,
+      offsetSec: 0,
+    });
+
+    expect(computeAudioTrackSchedule(2_500_000, 500_000, 10.0)).toEqual({
+      play: true,
+      delaySec: 0,
+      offsetSec: 2.0,
+    });
+
+    expect(computeAudioTrackSchedule(15_000_000, 500_000, 10.0).play).toBe(
+      false,
+    );
+  });
+
+  it("triggers proxy fallback cleanly when forced unsupported", async () => {
+    const forced = await checkWebCodecsSupport(
+      { codec: "hvc1.4.10.L153.B0", codedWidth: 2560, codedHeight: 1440 },
+      true,
+    );
+    expect(forced.supported).toBe(false);
+    expect(forced.needsProxy).toBe(true);
+  });
+
+  it("activates BT.709 Pass 0 transfer compensation for MediaFoundation null/bt709 video frames only", () => {
+    expect(PRELUDE_WEB_WGSL).toContain("fn fs_pass0_web_bt709");
+    expect(
+      shouldCompensateBt709ExternalTransfer({
+        primaries: "bt709",
+        transfer: null,
+        matrix: "bt709",
+        fullRange: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldCompensateBt709ExternalTransfer({
+        primaries: "bt709",
+        transfer: "bt709",
+        matrix: "bt709",
+        fullRange: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldCompensateBt709ExternalTransfer({
+        primaries: "bt709",
+        transfer: "srgb",
+        matrix: "rgb",
+        fullRange: true,
+      }),
+    ).toBe(false);
+    expect(shouldCompensateBt709ExternalTransfer(null)).toBe(false);
+  });
+});

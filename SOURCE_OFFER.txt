@@ -1,0 +1,47 @@
+RECORDER — WRITTEN OFFER FOR CORRESPONDING SOURCE (GPL-3.0 §6)
+=================================================================
+
+Recorder is free software distributed under the terms of the GNU General
+Public License, Version 3 (GPL-3.0-only). A verbatim copy of the GPL-3.0
+license text is bundled alongside this installation in:
+
+  licenses/LICENSE-GPL-3.0.txt
+
+1. Recorder Corresponding Source
+--------------------------------
+Complete Corresponding Source for Recorder — including Rust workspace crates,
+SolidJS/TypeScript UI, WGSL shaders, vector cursor SVGs, Tauri packaging
+configuration, and build scripts — is publicly available from the official
+project repository matching the installed release version tag:
+
+  https://github.com/matthewsardeng/recorder
+
+2. Bundled FFmpeg 8.0.1 (GPL-3.0) Corresponding Source
+------------------------------------------------------
+This distribution bundles unmodified Windows x64 shared binaries (`avcodec-62`,
+`avdevice-62`, `avfilter-11`, `avformat-62`, `avutil-60`, `swresample-6`,
+`swscale-9`, and `ffmpeg.exe`) from the pinned Gyan.dev FFmpeg 8.0.1 GPL
+full-shared release:
+
+  Version:  FFmpeg 8.0.1 (GPL-3.0)
+  Archive:  ffmpeg-8.0.1-full_build-shared.zip
+  SHA-256:  e4a40b46e3a3f3e5f2ed28352bd1fd6c733ae3808a8743682ef7f0d4e20c7d51
+  Upstream: https://ffmpeg.org/releases/ffmpeg-8.0.1.tar.xz
+  Commit:   https://github.com/FFmpeg/FFmpeg/commit/894da5ca7d
+  Build:    https://github.com/GyanD/codexffmpeg/releases/tag/8.0.1
+  License:  licenses/FFMPEG-LICENSE.txt
+  Manifest: licenses/FFMPEG-README.txt
+
+3. Written Source Offer (GPL-3.0 Section 6(b) & 6(d))
+-----------------------------------------------------
+In accordance with Section 6 of the GNU General Public License v3, anyone
+receiving this binary distribution may obtain the complete machine-readable
+Corresponding Source for Recorder and all bundled GPL/AGPL components (including
+FFmpeg 8.0.1, gifski, and imagequant) at no charge via network download from the
+URLs above, or by opening a source request issue at:
+
+  https://github.com/matthewsardeng/recorder/issues
+
+This offer is valid for at least three (3) years from the date of distribution
+of this binary, and for as long as spare parts or customer support are offered
+for this release.
