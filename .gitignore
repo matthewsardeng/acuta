@@ -5,6 +5,10 @@
 node_modules/
 ui/dist/
 ui/.vite/
+ui/playwright-report/
+ui/test-results/
+playwright-report/
+test-results/
 
 /vendor/ffmpeg/
 

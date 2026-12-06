@@ -10,6 +10,10 @@ Recorder is a Windows desktop screen recorder and non-destructive video editor b
 - Non-destructive timeline editing, deterministic cursor smoothing, auto-zoom, and single-pass shader resampling shared between editor preview and native GPU export.
 - Export presets for MP4, WebM, muted Web Loop, and GIF via gifski, with optional RNNoise microphone denoising.
 
+## Download
+
+Prebuilt Windows x64 installers (`Recorder_<version>_x64-setup.exe` and `Recorder_<version>_x64_en-US.msi`) with SHA-256 checksums are available on the [Releases](https://github.com/matthewsardeng/recorder/releases) page.
+
 ## System Requirements
 
 - Windows 10 version 2004 (build 19041) or later, or Windows 11 (64-bit x64).

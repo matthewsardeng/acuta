@@ -5,6 +5,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 pub const TRAY_ID: &str = "recorder-tray";
 pub const MENU_SHOW_BAR: &str = "show_bar";
+pub const MENU_OPEN_EDITOR: &str = "open_editor";
 pub const MENU_TOGGLE_RECORD: &str = "toggle_record";
 pub const MENU_TOGGLE_PAUSE: &str = "toggle_pause";
 pub const MENU_TOGGLE_DEBUG_STATS: &str = "toggle_debug_stats";
@@ -22,6 +23,8 @@ pub fn build_tray<R: Runtime>(
     hotkey_label: &str,
 ) -> Result<TrayHandles<R>, tauri::Error> {
     let show_item = MenuItem::with_id(app, MENU_SHOW_BAR, "Show Capture Bar", true, None::<&str>)?;
+    let open_editor_item =
+        MenuItem::with_id(app, MENU_OPEN_EDITOR, "Open Editor", true, None::<&str>)?;
     let toggle_record_item = MenuItem::with_id(
         app,
         MENU_TOGGLE_RECORD,
@@ -56,6 +59,7 @@ pub fn build_tray<R: Runtime>(
     let menu: Menu<R> = MenuBuilder::new(app)
         .items(&[
             &show_item,
+            &open_editor_item,
             &toggle_record_item,
             &toggle_pause_item,
             &toggle_debug_item,
@@ -76,6 +80,9 @@ pub fn build_tray<R: Runtime>(
                     let _ = win.unminimize();
                     let _ = win.set_focus();
                 }
+            }
+            MENU_OPEN_EDITOR => {
+                let _ = app.emit("recorder://open-editor", ());
             }
             MENU_TOGGLE_RECORD => {
                 let _ = app.emit("recorder://hotkey-toggle", ());

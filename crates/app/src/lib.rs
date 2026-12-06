@@ -28,8 +28,8 @@ use session::{
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Listener, Manager, PhysicalPosition, PhysicalSize, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_updater::UpdaterExt;
 
@@ -1046,6 +1046,10 @@ pub fn run() {
             };
 
             let tray_handles = tray::build_tray(&handle, &settings.global_hotkey).ok();
+            let editor_handle = handle.clone();
+            app.listen("recorder://open-editor", move |_| {
+                let _ = open_editor_window(editor_handle.clone(), None);
+            });
 
             let encoder_profile = Arc::new(Mutex::new(None::<EncoderCapabilityProfile>));
             let profile_slot = Arc::clone(&encoder_profile);

@@ -15,9 +15,49 @@ jobs:
           fetch-depth: 0
 
       - name: Secret scan (gitleaks)
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "8.30.1"
+          $expectedSha = "d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e"
+          $zipPath = Join-Path $env:RUNNER_TEMP "gitleaks-$version.zip"
+          $extractDir = Join-Path $env:RUNNER_TEMP "gitleaks-$version"
+          Invoke-WebRequest -Uri "https://github.com/gitleaks/gitleaks/releases/download/v$version/gitleaks_${version}_windows_x64.zip" -OutFile $zipPath
+          $actualSha = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha -ne $expectedSha) {
+            throw "gitleaks SHA-256 mismatch: expected $expectedSha, got $actualSha"
+          }
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+          & (Join-Path $extractDir "gitleaks.exe") detect --source . --no-banner
+
+      - name: Cache FFmpeg 8.0.1 binaries
+        uses: actions/cache@v4
+        with:
+          path: vendor/ffmpeg
+          key: ffmpeg-8.0.1-win64-gpl
+
+      - name: Vendor pinned GPL-3.0 FFmpeg 8.0.1 DLLs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not (Test-Path "vendor/ffmpeg/bin/ffmpeg.exe")) {
+            powershell -NoProfile -ExecutionPolicy Bypass -File tools/vendor-ffmpeg.ps1
+          }
+          (Resolve-Path "vendor/ffmpeg/bin").Path | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build WASM crates (motion-core & render)
+        run: |
+          cargo build -p motion-core --lib --target wasm32-unknown-unknown --release
+          cargo build -p render --lib --target wasm32-unknown-unknown --release
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -31,27 +71,22 @@ jobs:
           cache: pnpm
           cache-dependency-path: ui/pnpm-lock.yaml
 
-      - name: UI install, typecheck, lint, test, build
+      - name: UI install, typecheck, lint, unit tests, E2E UX tests, build
         working-directory: ui
         run: |
           pnpm install --frozen-lockfile
           pnpm typecheck
           pnpm lint
           pnpm test
+          pnpm test:e2e
           pnpm build
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-          targets: wasm32-unknown-unknown
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-
-      - name: Rust fmt, clippy, test, wasm check
+      - name: Rust fmt, clippy, unit and headless tests, wasm check
         run: |
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets -- -D warnings
-          cargo test --workspace
+          cargo test --workspace --lib
+          cargo test -p telemetry-format
+          cargo test -p telemetry-win --test cursor_shape_capture --test focus_window_caret --test hook_stress_and_watchdog
           cargo check -p motion-core --target wasm32-unknown-unknown
+          cargo check -p render --target wasm32-unknown-unknown
