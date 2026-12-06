@@ -212,6 +212,7 @@ export default defineConfig({
     target: "es2022",
   },
   test: {
+    include: ["src/**/*.test.ts"],
     css: true,
     fileParallelism: false,
   },

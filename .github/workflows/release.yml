@@ -18,13 +18,27 @@ jobs:
           fetch-depth: 0
 
       - name: Secret scan (gitleaks)
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "8.30.1"
+          $expectedSha = "d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e"
+          $zipPath = Join-Path $env:RUNNER_TEMP "gitleaks-$version.zip"
+          $extractDir = Join-Path $env:RUNNER_TEMP "gitleaks-$version"
+          Invoke-WebRequest -Uri "https://github.com/gitleaks/gitleaks/releases/download/v$version/gitleaks_${version}_windows_x64.zip" -OutFile $zipPath
+          $actualSha = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha -ne $expectedSha) {
+            throw "gitleaks SHA-256 mismatch: expected $expectedSha, got $actualSha"
+          }
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+          & (Join-Path $extractDir "gitleaks.exe") detect --source . --no-banner
 
       - name: Vendor pinned GPL-3.0 FFmpeg 8.0.1 DLLs
         shell: pwsh
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/vendor-ffmpeg.ps1
+        run: |
+          $ErrorActionPreference = "Stop"
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools/vendor-ffmpeg.ps1
+          (Resolve-Path "vendor/ffmpeg/bin").Path | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -52,20 +66,21 @@ jobs:
           cargo build -p motion-core --lib --target wasm32-unknown-unknown --release
           cargo build -p render --lib --target wasm32-unknown-unknown --release
 
-      - name: UI install, check, test, and build
+      - name: UI install, check, unit tests, E2E UX tests, and build
         working-directory: ui
         run: |
           pnpm install --frozen-lockfile
           pnpm typecheck
           pnpm lint
           pnpm test
+          pnpm test:e2e
           pnpm build
 
       - name: Verify Rust formatting, clippy, and unit tests
         run: |
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets -- -D warnings
-          cargo test -p recorder-app --lib
+          cargo test --workspace --lib
 
       - name: Build Windows NSIS & MSI installers (Tauri 2)
         shell: pwsh
@@ -75,8 +90,13 @@ jobs:
           RECORDER_SIGN_THUMBPRINT: ${{ secrets.RECORDER_SIGN_THUMBPRINT }}
           RECORDER_SIGN_PFX_PATH: ${{ secrets.RECORDER_SIGN_PFX_PATH }}
           RECORDER_SIGN_PFX_PASSWORD: ${{ secrets.RECORDER_SIGN_PFX_PASSWORD }}
-          RECORDER_REQUIRE_SIGNING: ${{ github.event_name == 'push' && '1' || '0' }}
         run: |
+          $ErrorActionPreference = "Stop"
+          if (-not [string]::IsNullOrWhiteSpace($env:RECORDER_SIGN_THUMBPRINT) -or -not [string]::IsNullOrWhiteSpace($env:RECORDER_SIGN_PFX_PATH)) {
+            $env:RECORDER_REQUIRE_SIGNING = "1"
+          } else {
+            $env:RECORDER_REQUIRE_SIGNING = "0"
+          }
           Push-Location crates/app
           try {
             $extraArgs = @()
@@ -84,11 +104,29 @@ jobs:
               $extraArgs += @("--config", "tauri.release.conf.json")
             }
             pnpm dlx @tauri-apps/cli@2 build @extraArgs --bundles nsis msi
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Pop-Location
           }
 
-      - name: Upload Windows installers & updater signatures
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $files = @(
+            Get-ChildItem -Path "target/release/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue
+            Get-ChildItem -Path "target/release/bundle/msi" -Filter "*.msi" -ErrorAction SilentlyContinue
+          )
+          if ($files.Count -eq 0) {
+            throw "No installer artifacts found under target/release/bundle"
+          }
+          $lines = foreach ($file in $files) {
+            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)"
+          }
+          Set-Content -Path "target/release/bundle/SHA256SUMS.txt" -Value $lines -Encoding ascii
+
+      - name: Upload Windows installers & checksums
         uses: actions/upload-artifact@v4
         with:
           name: recorder-windows-x64-installers
@@ -97,4 +135,41 @@ jobs:
             target/release/bundle/nsis/*.sig
             target/release/bundle/msi/*.msi
             target/release/bundle/msi/*.sig
+            target/release/bundle/SHA256SUMS.txt
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = $env:GITHUB_REF_NAME
+          $assets = @(
+            (Get-ChildItem -Path "target/release/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+            (Get-ChildItem -Path "target/release/bundle/nsis" -Filter "*.sig" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+            (Get-ChildItem -Path "target/release/bundle/msi" -Filter "*.msi" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+            (Get-ChildItem -Path "target/release/bundle/msi" -Filter "*.sig" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+            (Resolve-Path "target/release/bundle/SHA256SUMS.txt").Path
+          ) | Where-Object { $_ }
+          $notes = @(
+            "Recorder $tag (Windows x64)",
+            "",
+            "Installers:",
+            "- NSIS Installer (.exe): Recommended for single-user installation.",
+            "- WiX Installer (.msi): Standard Windows Installer package.",
+            "- SHA256SUMS.txt: SHA-256 verification checksums.",
+            "",
+            "Distributed under GPL-3.0-only. See CHANGELOG.md and THIRD_PARTY_NOTICES.md for full details."
+          ) -join "`n"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release edit $tag --title "Recorder $tag" --notes $notes
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release create $tag @assets --title "Recorder $tag" --notes $notes
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
