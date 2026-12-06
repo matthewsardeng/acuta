@@ -10,14 +10,17 @@ if (-not (Test-Path -LiteralPath $TargetPath -PathType Leaf)) {
     throw "Target file to sign does not exist: $TargetPath"
 }
 
-$thumbprint = $env:RECORDER_SIGN_THUMBPRINT
-$pfxPath = $env:RECORDER_SIGN_PFX_PATH
-$pfxPassword = $env:RECORDER_SIGN_PFX_PASSWORD
-$requireSigning = ($env:RECORDER_REQUIRE_SIGNING -eq "1" -or $env:RECORDER_REQUIRE_SIGNING -eq "true")
-$timestampUrl = if ([string]::IsNullOrWhiteSpace($env:RECORDER_TIMESTAMP_URL)) {
-    "http://timestamp.digicert.com"
-} else {
+$thumbprint = if (-not [string]::IsNullOrWhiteSpace($env:ACUTA_SIGN_THUMBPRINT)) { $env:ACUTA_SIGN_THUMBPRINT } else { $env:RECORDER_SIGN_THUMBPRINT }
+$pfxPath = if (-not [string]::IsNullOrWhiteSpace($env:ACUTA_SIGN_PFX_PATH)) { $env:ACUTA_SIGN_PFX_PATH } else { $env:RECORDER_SIGN_PFX_PATH }
+$pfxPassword = if (-not [string]::IsNullOrWhiteSpace($env:ACUTA_SIGN_PFX_PASSWORD)) { $env:ACUTA_SIGN_PFX_PASSWORD } else { $env:RECORDER_SIGN_PFX_PASSWORD }
+$requireSigningRaw = if (-not [string]::IsNullOrWhiteSpace($env:ACUTA_REQUIRE_SIGNING)) { $env:ACUTA_REQUIRE_SIGNING } else { $env:RECORDER_REQUIRE_SIGNING }
+$requireSigning = ($requireSigningRaw -eq "1" -or $requireSigningRaw -eq "true")
+$timestampUrl = if (-not [string]::IsNullOrWhiteSpace($env:ACUTA_TIMESTAMP_URL)) {
+    $env:ACUTA_TIMESTAMP_URL
+} elseif (-not [string]::IsNullOrWhiteSpace($env:RECORDER_TIMESTAMP_URL)) {
     $env:RECORDER_TIMESTAMP_URL
+} else {
+    "http://timestamp.digicert.com"
 }
 
 if ([string]::IsNullOrWhiteSpace($thumbprint) -and [string]::IsNullOrWhiteSpace($pfxPath)) {
@@ -49,7 +52,7 @@ $argsList = @(
     "/fd", "SHA256",
     "/tr", $timestampUrl,
     "/td", "SHA256",
-    "/d", "Recorder"
+    "/d", "Acuta"
 )
 
 if (-not [string]::IsNullOrWhiteSpace($thumbprint)) {

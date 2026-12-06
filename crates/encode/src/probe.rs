@@ -126,10 +126,10 @@ impl EncoderCapabilityProfile {
 pub fn default_profile_cache_path() -> PathBuf {
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
         PathBuf::from(local_app_data)
-            .join("Recorder")
+            .join("Acuta")
             .join("encoder_profile.json")
     } else {
-        std::env::temp_dir().join("recorder_encoder_profile.json")
+        std::env::temp_dir().join("acuta_encoder_profile.json")
     }
 }
 

@@ -229,7 +229,7 @@ fn show_recording_pill(app: &AppHandle, show_debug_stats: bool) -> Result<(), St
         RECORDING_PILL_LABEL,
         WebviewUrl::App("index.html?view=pill".into()),
     )
-    .title("Recorder — Recording")
+    .title("Acuta — Recording")
     .inner_size(init_w, init_h)
     .decorations(false)
     .transparent(true)
@@ -680,7 +680,7 @@ fn open_telemetry_debug_viewer(app: AppHandle, folder: Option<String>) -> Result
     };
 
     let viewer = WebviewWindowBuilder::new(&app, DEBUG_VIEWER_LABEL, WebviewUrl::App(url.into()))
-        .title("Recorder — Telemetry Debug Viewer")
+        .title("Acuta — Telemetry Debug Viewer")
         .inner_size(1160.0, 760.0)
         .min_inner_size(820.0, 560.0)
         .center()
@@ -757,7 +757,7 @@ fn open_editor_window(app: AppHandle, recording_folder: Option<String>) -> Resul
     };
 
     let editor = WebviewWindowBuilder::new(&app, EDITOR_WINDOW_LABEL, WebviewUrl::App(url.into()))
-        .title("Recorder — Editor")
+        .title("Acuta — Editor")
         .inner_size(1280.0, 820.0)
         .min_inner_size(960.0, 640.0)
         .center()
@@ -979,13 +979,13 @@ async fn check_for_updates(app: AppHandle) -> Result<UpdateCheckResult, String> 
             configured: true,
             available: true,
             version: Some(update.version.clone()),
-            message: format!("Recorder {} is available.", update.version),
+            message: format!("Acuta {} is available.", update.version),
         }),
         Ok(None) => Ok(UpdateCheckResult {
             configured: true,
             available: false,
             version: None,
-            message: format!("Recorder {} is up to date.", env!("CARGO_PKG_VERSION")),
+            message: format!("Acuta {} is up to date.", env!("CARGO_PKG_VERSION")),
         }),
         Err(err) => Err(format!("update check failed: {err}")),
     }
@@ -1136,7 +1136,7 @@ pub fn run() {
             check_for_updates,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Recorder");
+        .expect("error while running Acuta");
 }
 
 #[cfg(test)]
