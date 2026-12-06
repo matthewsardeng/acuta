@@ -1283,7 +1283,7 @@ export function EditorShell() {
     <main class="editor-shell">
       <header class="editor-toolbar glass-surface">
         <div class="editor-toolbar__left">
-          <h1 class="editor-toolbar__title">Recorder</h1>
+          <h1 class="editor-toolbar__title">Acuta</h1>
           <Show when={recordings().length > 0}>
             <select
               class="debug-viewer__select"

@@ -1,20 +1,20 @@
-RECORDER — WRITTEN OFFER FOR CORRESPONDING SOURCE (GPL-3.0 §6)
-=================================================================
+ACUTA — WRITTEN OFFER FOR CORRESPONDING SOURCE (GPL-3.0 §6)
+===========================================================
 
-Recorder is free software distributed under the terms of the GNU General
+Acuta is free software distributed under the terms of the GNU General
 Public License, Version 3 (GPL-3.0-only). A verbatim copy of the GPL-3.0
 license text is bundled alongside this installation in:
 
   licenses/LICENSE-GPL-3.0.txt
 
-1. Recorder Corresponding Source
---------------------------------
-Complete Corresponding Source for Recorder — including Rust workspace crates,
+1. Acuta Corresponding Source
+-----------------------------
+Complete Corresponding Source for Acuta — including Rust workspace crates,
 SolidJS/TypeScript UI, WGSL shaders, vector cursor SVGs, Tauri packaging
 configuration, and build scripts — is publicly available from the official
 project repository matching the installed release version tag:
 
-  https://github.com/matthewsardeng/recorder
+  https://github.com/matthewsardeng/acuta
 
 2. Bundled FFmpeg 8.0.1 (GPL-3.0) Corresponding Source
 ------------------------------------------------------
@@ -36,11 +36,11 @@ full-shared release:
 -----------------------------------------------------
 In accordance with Section 6 of the GNU General Public License v3, anyone
 receiving this binary distribution may obtain the complete machine-readable
-Corresponding Source for Recorder and all bundled GPL/AGPL components (including
+Corresponding Source for Acuta and all bundled GPL/AGPL components (including
 FFmpeg 8.0.1, gifski, and imagequant) at no charge via network download from the
 URLs above, or by opening a source request issue at:
 
-  https://github.com/matthewsardeng/recorder/issues
+  https://github.com/matthewsardeng/acuta/issues
 
 This offer is valid for at least three (3) years from the date of distribution
 of this binary, and for as long as spare parts or customer support are offered

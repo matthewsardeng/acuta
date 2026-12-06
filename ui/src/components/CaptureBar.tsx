@@ -567,7 +567,7 @@ export function CaptureBar() {
 
   return (
     <main class="shell">
-      <h1 class="sr-only">Recorder Capture Bar</h1>
+      <h1 class="sr-only">Acuta Capture Bar</h1>
       <Show when={previewOverlayOpen()}>
         <RegionOverlay
           displayBounds={selectedDisplay()?.bounds_px}

@@ -101,7 +101,7 @@ export async function installMockTauri(
       windows: [
         {
           hwnd: 1001,
-          title: "Recorder Workspace",
+          title: "Acuta Workspace",
           process_name: "Code.exe",
           pid: 4000,
           bounds_px: { x: 120, y: 80, width: 1920, height: 1080 },

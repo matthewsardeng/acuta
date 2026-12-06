@@ -87,14 +87,19 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          ACUTA_SIGN_THUMBPRINT: ${{ secrets.ACUTA_SIGN_THUMBPRINT }}
+          ACUTA_SIGN_PFX_PATH: ${{ secrets.ACUTA_SIGN_PFX_PATH }}
+          ACUTA_SIGN_PFX_PASSWORD: ${{ secrets.ACUTA_SIGN_PFX_PASSWORD }}
           RECORDER_SIGN_THUMBPRINT: ${{ secrets.RECORDER_SIGN_THUMBPRINT }}
           RECORDER_SIGN_PFX_PATH: ${{ secrets.RECORDER_SIGN_PFX_PATH }}
           RECORDER_SIGN_PFX_PASSWORD: ${{ secrets.RECORDER_SIGN_PFX_PASSWORD }}
         run: |
           $ErrorActionPreference = "Stop"
-          if (-not [string]::IsNullOrWhiteSpace($env:RECORDER_SIGN_THUMBPRINT) -or -not [string]::IsNullOrWhiteSpace($env:RECORDER_SIGN_PFX_PATH)) {
+          if (-not [string]::IsNullOrWhiteSpace($env:ACUTA_SIGN_THUMBPRINT) -or -not [string]::IsNullOrWhiteSpace($env:ACUTA_SIGN_PFX_PATH) -or -not [string]::IsNullOrWhiteSpace($env:RECORDER_SIGN_THUMBPRINT) -or -not [string]::IsNullOrWhiteSpace($env:RECORDER_SIGN_PFX_PATH)) {
+            $env:ACUTA_REQUIRE_SIGNING = "1"
             $env:RECORDER_REQUIRE_SIGNING = "1"
           } else {
+            $env:ACUTA_REQUIRE_SIGNING = "0"
             $env:RECORDER_REQUIRE_SIGNING = "0"
           }
           Push-Location crates/app
@@ -129,7 +134,7 @@ jobs:
       - name: Upload Windows installers & checksums
         uses: actions/upload-artifact@v4
         with:
-          name: recorder-windows-x64-installers
+          name: acuta-windows-x64-installers
           path: |
             target/release/bundle/nsis/*.exe
             target/release/bundle/nsis/*.sig
@@ -146,6 +151,8 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $tag = $env:GITHUB_REF_NAME
+          $isPrerelease = ($tag -match '-')
+          $title = if ($isPrerelease) { "Acuta $tag (Pre-release)" } else { "Acuta $tag" }
           $assets = @(
             (Get-ChildItem -Path "target/release/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
             (Get-ChildItem -Path "target/release/bundle/nsis" -Filter "*.sig" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
@@ -153,23 +160,52 @@ jobs:
             (Get-ChildItem -Path "target/release/bundle/msi" -Filter "*.sig" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
             (Resolve-Path "target/release/bundle/SHA256SUMS.txt").Path
           ) | Where-Object { $_ }
+          if (Test-Path "docs/media/acuta-demo.mp4") {
+            $assets += (Resolve-Path "docs/media/acuta-demo.mp4").Path
+          }
+          $statusNote = if ($isPrerelease) {
+            "> **Official Pre-release ($tag):** Feature-complete Windows x64 release candidate for testing and feedback. Authenticode and updater signing keys will be provisioned prior to final stable release."
+          } else {
+            "Official Windows x64 release of **Acuta**."
+          }
           $notes = @(
-            "Recorder $tag (Windows x64)",
-            "",
-            "Installers:",
-            "- NSIS Installer (.exe): Recommended for single-user installation.",
-            "- WiX Installer (.msi): Standard Windows Installer package.",
-            "- SHA256SUMS.txt: SHA-256 verification checksums.",
-            "",
-            "Distributed under GPL-3.0-only. See CHANGELOG.md and THIRD_PARTY_NOTICES.md for full details."
+            "## Acuta $tag (Windows x64)",
+            '',
+            $statusNote,
+            '',
+            '### Download & Package Assets',
+            '- **NSIS Installer (`Acuta_1.0.0_x64-setup.exe`):** Recommended per-user Windows x64 installer.',
+            '- **WiX Installer (`Acuta_1.0.0_x64_en-US.msi`):** Standard Windows Installer package.',
+            '- **Checksums (`SHA256SUMS.txt`):** SHA-256 hashes for verifying installer integrity.',
+            '- **Walkthrough Video (`acuta-demo.mp4`):** Full HD product demo video.',
+            '',
+            "### What's Included in the Software Package",
+            '- **Acuta Desktop App:** Tauri 2 + Rust + SolidJS with WebCodecs/WebGPU preview and native `wgpu 30` DX12 export.',
+            '- **Bundled FFmpeg 8.0.1 (GPL-3.0):** `avcodec-62.dll`, `avdevice-62.dll`, `avfilter-11.dll`, `avformat-62.dll`, `avutil-60.dll`, `swresample-6.dll`, `swscale-9.dll`, and `ffmpeg.exe`.',
+            '- **Vector Cursor Set & WebView2 Bootstrapper:** 11 bundled SVG cursors (`assets/cursors/`) and silent Microsoft Edge WebView2 bootstrapper.',
+            '- **GPL-3.0 Compliance Bundle (`licenses/`):** `LICENSE-GPL-3.0.txt`, `THIRD_PARTY_NOTICES.md`, `SOURCE_OFFER.txt`, `FFMPEG-LICENSE.txt`, and `FFMPEG-README.txt`.',
+            '',
+            '### System Requirements',
+            '- Windows 10 version 2004 (build 19041) or later, or Windows 11 (64-bit x64).',
+            '- Direct3D 11/12 GPU (NVIDIA NVENC, Intel QSV, or AMD AMF recommended; CPU fallback included).',
+            '',
+            'Distributed under **GPL-3.0-only**. See `CHANGELOG.md` and `THIRD_PARTY_NOTICES.md` for full details.'
           ) -join "`n"
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @assets --clobber
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            gh release edit $tag --title "Recorder $tag" --notes $notes
+            if ($isPrerelease) {
+              gh release edit $tag --title $title --notes $notes --prerelease
+            } else {
+              gh release edit $tag --title $title --notes $notes --prerelease=false
+            }
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
-            gh release create $tag @assets --title "Recorder $tag" --notes $notes
+            if ($isPrerelease) {
+              gh release create $tag @assets --title $title --notes $notes --prerelease
+            } else {
+              gh release create $tag @assets --title $title --notes $notes
+            }
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

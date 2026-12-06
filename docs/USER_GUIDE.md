@@ -1,26 +1,26 @@
-# Recorder — User Guide
+# Acuta — User Guide
 
-This guide covers installing, recording, editing, and exporting with **Recorder** on Windows. For exact keybindings, see [Keyboard Shortcuts](./KEYBOARD_SHORTCUTS.md). For OS constraints and codec diagnostics, see [Troubleshooting](./TROUBLESHOOTING.md).
+This guide covers installing, recording, editing, and exporting with **Acuta** on Windows. For exact keybindings, see [Keyboard Shortcuts](./KEYBOARD_SHORTCUTS.md). For OS constraints and codec diagnostics, see [Troubleshooting](./TROUBLESHOOTING.md).
 
 ---
 
 ## 1. Installation & Updates
 
-Recorder ships as Windows x64 **NSIS** (per-user `currentUser` installer) and **WiX MSI** packages.
+Acuta ships as Windows x64 **NSIS** (per-user `currentUser` installer) and **WiX MSI** packages.
 
 - **WebView2 Runtime:** Both installers bundle the silent WebView2 bootstrapper so the UI runtime is installed automatically if absent.
 - **Bundled Media & License Files:** Each installation includes the vendored FFmpeg 8.0.1 GPL shared libraries (`ffmpeg/bin/`) and full GPL-3.0 compliance notices (`licenses/`).
-- **Checking for Updates:** Right-click the Recorder system tray icon and choose **Check for Updates…**. Official signed releases verify update signatures (`requireSignedVersion: true`) before downloading and applying updates.
+- **Checking for Updates:** Right-click the Acuta system tray icon and choose **Check for Updates…**. Official signed releases verify update signatures (`requireSignedVersion: true`) before downloading and applying updates.
 
 ### First-Run Permissions & Guidance
 
 On first launch, the floating Capture Bar displays a concise setup banner summarizing:
 
 - **Microphone availability:** Shows detected microphone count and provides a **Mic Settings** button that opens Windows Microphone Privacy (`ms-settings:privacy-microphone`).
-- **Elevated apps (UIPI):** Reminds you that recording cursor/click input over Administrator windows requires running Recorder as Administrator.
+- **Elevated apps (UIPI):** Reminds you that recording cursor/click input over Administrator windows requires running Acuta as Administrator.
 - **Privacy & License:** Confirms local-only operation and `GPL-3.0-only` licensing.
 
-Select **Got it** to dismiss the banner permanently (persisted in `%LOCALAPPDATA%\Recorder\settings.json`).
+Select **Got it** to dismiss the banner permanently (persisted in `%LOCALAPPDATA%\Acuta\settings.json`).
 
 ---
 
@@ -28,7 +28,7 @@ Select **Got it** to dismiss the banner permanently (persisted in `%LOCALAPPDATA
 
 ### System Tray
 
-Recorder stays accessible from the Windows notification area:
+Acuta stays accessible from the Windows notification area:
 
 - **Left-click tray icon:** Toggles the floating Capture Bar (or focuses the Recording Pill if a recording is active).
 - **Right-click tray menu:**
@@ -37,7 +37,7 @@ Recorder stays accessible from the Windows notification area:
   - **Pause Recording** / **Resume Recording** (enabled during active recordings)
   - **Toggle Debug Stats Overlay**
   - **Check for Updates…**
-  - **Quit Recorder**
+  - **Quit Acuta**
 
 ### Floating Capture Bar
 
@@ -54,7 +54,7 @@ The Capture Bar lets you configure every capture parameter before pressing **Rec
 3. **FPS Chip:** Defaults to your monitor's exact native refresh rate (e.g., `144 Hz`, `165 Hz`). If the startup hardware encoder probe determines your selection exceeds sustainable GPU throughput, the chip displays a warning dot and offers a one-click **Cap to N Hz** suggestion.
 4. **Countdown Timer:** Cycles between `0s`, `3s`, and `5s` pre-record countdowns.
 5. **Global Hotkey Chip:** Defaults to `Ctrl+Shift+R`. Click the chip and press a new chord (requires at least one modifier—`Ctrl`, `Alt`, `Shift`, or `Win`—plus `A–Z`, `0–9`, `F1–F12`, or `Space`) to rebind globally.
-6. **Status Readout:** Below the bar, Recorder displays the active capture dimensions, lossless zoom headroom at 1080p (`Sharp up to N.Nx at 1080p`), free disk space, and any pre-flight notices (HDR SDR tone-mapping, elevated/DRM windows, low disk space, or encoder throughput).
+6. **Status Readout:** Below the bar, Acuta displays the active capture dimensions, lossless zoom headroom at 1080p (`Sharp up to N.Nx at 1080p`), free disk space, and any pre-flight notices (HDR SDR tone-mapping, elevated/DRM windows, low disk space, or encoder throughput).
 
 ### Active Recording Pill & Diagnostics
 
@@ -74,10 +74,10 @@ When recording starts, the Capture Bar collapses into the floating **Recording P
 
 ## 3. Storage Layout & Non-Destructive Projects
 
-Recorder never modifies your raw recordings. By default, files are organized under `%USERPROFILE%\Videos\Recorder\`:
+Acuta never modifies your raw recordings. By default, files are organized under `%USERPROFILE%\Videos\Acuta\`:
 
 ```text
-%USERPROFILE%\Videos\Recorder\
+%USERPROFILE%\Videos\Acuta\
 ├── rec_YYYY-MM-DD_HHMMSS\        # Immutable recording folder
 │   ├── recording.json            # Manifest (clock, display/window, segments, media metadata)
 │   ├── screen.mp4                # Native-resolution VFR fragmented MP4 (BT.709 limited)
@@ -90,13 +90,13 @@ Recorder never modifies your raw recordings. By default, files are organized und
 └── exports\                      # Final exported MP4, WebM, and GIF files
 ```
 
-Application settings and the cached hardware encoder profile live in `%LOCALAPPDATA%\Recorder\settings.json` and `%LOCALAPPDATA%\Recorder\encoder_profile.json`.
+Application settings and the cached hardware encoder profile live in `%LOCALAPPDATA%\Acuta\settings.json` and `%LOCALAPPDATA%\Acuta\encoder_profile.json`.
 
 ---
 
 ## 4. Non-Destructive Editing
 
-When you open a recording (from the post-recording **Open in Editor** action or the project dropdown in the Editor toolbar), Recorder loads the immutable recording folder and pairs it with a `*.project.json` file that autosaves after 600 ms of inactivity (or immediately with `Ctrl+S`) and supports full undo/redo (`Ctrl+Z` / `Ctrl+Y`).
+When you open a recording (from the post-recording **Open in Editor** action or the project dropdown in the Editor toolbar), Acuta loads the immutable recording folder and pairs it with a `*.project.json` file that autosaves after 600 ms of inactivity (or immediately with `Ctrl+S`) and supports full undo/redo (`Ctrl+Z` / `Ctrl+Y`).
 
 ### Editor Layout
 
@@ -119,7 +119,7 @@ When you open a recording (from the post-recording **Open in Editor** action or 
 
 ### Understanding No-Blur Zoom (`Z_max`)
 
-Recorder renders zoomed exports directly from your full-resolution source capture in a single GPU resample pass. Along the limiting axis, the lossless zoom limit is:
+Acuta renders zoomed exports directly from your full-resolution source capture in a single GPU resample pass. Along the limiting axis, the lossless zoom limit is:
 
 ```text
 Z_max = capture_px / output_px
@@ -132,7 +132,7 @@ Z_max = capture_px / output_px
 | `1920×1080` (1080p) | `1920×1080` (1080p) | **1.00x** |
 
 - **At or below `Z_max` (`s >= 1`):** Every output pixel is backed by real captured source pixels (`s > 1` uses mipmapped 16-tap Catmull-Rom filtering to prevent text shimmer; static `s == 1` holds snap to the exact source pixel grid for bit-exact 1:1 clarity).
-- **Above `Z_max` (`s < 1`, opt-in):** Auto-Zoom clamps to `Z_max` by default. If you enable **Allow upscaling beyond sharp limit**, Recorder activates AMD FidelityFX FSR 1 (EASU + RCAS) edge-adaptive upscaling.
+- **Above `Z_max` (`s < 1`, opt-in):** Auto-Zoom clamps to `Z_max` by default. If you enable **Allow upscaling beyond sharp limit**, Acuta activates AMD FidelityFX FSR 1 (EASU + RCAS) edge-adaptive upscaling.
 
 ### Telemetry Debug Viewer
 
@@ -170,4 +170,4 @@ Press `Ctrl+E` or click **Export** in the editor toolbar to open the **Export Di
 
 - **No Keystroke Logging:** Plain typed characters are never recorded or written to disk.
 - **Minimal Focus Metadata:** UI Automation captures only element bounding rectangles and control type enums—never element names, labels, window text, or clipboard contents.
-- **No Cloud or Telemetry:** Recorder makes zero analytics or telemetry network calls. The only optional network request is an explicit update check triggered by the user.
+- **No Cloud or Telemetry:** Acuta makes zero analytics or telemetry network calls. The only optional network request is an explicit update check triggered by the user.

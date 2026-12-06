@@ -1,12 +1,17 @@
 # Changelog
 
-All notable changes to **Recorder** are documented in this file.
+All notable changes to **Acuta** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.0.0] - 2026-12-05
+## [1.0.0-rc.1] - 2026-12-06 (Pre-release)
 
-Initial Windows x64 public release of **Recorder** — a lightweight, high-FPS Windows desktop screen recorder and non-destructive video editor with no-blur zoom, distributed under **GPL-3.0-only**.
+Official Windows x64 pre-release of **Acuta** — a lightweight, high-FPS Windows desktop screen recorder and non-destructive video editor with no-blur zoom, distributed under **GPL-3.0-only**.
+
+### Pre-release Highlights (`1.0.0-rc.1`)
+- **Official Rebrand to Acuta:** Updated product name, Tauri bundle identifier (`dev.acuta.desktop`), NSIS/WiX Windows installers (`Acuta_1.0.0_x64-setup.exe`, `Acuta_1.0.0_x64_en-US.msi`), window titles, system tray tooltips/menus, default paths (`%LOCALAPPDATA%\Acuta\`, `%USERPROFILE%\Videos\Acuta\`), and GPL-3.0 compliance notices (`SOURCE_OFFER.txt`, `THIRD_PARTY_NOTICES.md`).
+- **Pre-release Media & Documentation:** Added high-DPI screenshots of all 6 core UI surfaces, an interactive walkthrough demo video (`docs/media/acuta-demo.mp4`) and inline README preview GIF (`docs/media/acuta-demo.gif`), plus a complete software package manifest in `README.md`.
+- **Automated Pre-release Publishing & E2E UX Suite:** Added Playwright UX/UI E2E test suite (`ui/e2e/`) in CI and updated `.github/workflows/release.yml` to automatically flag SemVer pre-release tags (`--prerelease`) and attach the demo video alongside installers and `SHA256SUMS.txt`.
 
 ### Added
 
@@ -43,5 +48,5 @@ Initial Windows x64 public release of **Recorder** — a lightweight, high-FPS W
   - Upgraded UI devDependency `vitest` (`3.2.7 -> 4.1.12`) to remediate 5 advisories (`tinypool` / `@vitest/mocker`), bringing `pnpm audit` to `0` vulnerabilities.
 
 ### Known Release Notes
-- **Signing & Updater Keys:** Official signed release builds require populating `RECORDER_SIGN_*` (Authenticode certificate) and `TAURI_SIGNING_PRIVATE_KEY` (updater signing key) secrets in GitHub Actions before publishing installer binaries.
+- **Signing & Updater Keys:** Official signed stable builds require populating `ACUTA_SIGN_*` (or legacy `RECORDER_SIGN_*`) Authenticode certificate and `TAURI_SIGNING_PRIVATE_KEY` updater signing secrets in GitHub Actions before publishing final stable installer binaries.
 - **Hardware Matrix Follow-Ups:** Interactive fresh Windows VM install/uninstall smoke test, live native DWM Mica check, Windows 10 2004+ DXGI DD, multi-monitor mixed-DPI, and physical AMD AMF GPU runs are tracked for interactive hardware sign-off.

@@ -1,10 +1,10 @@
-# Recorder — System Architecture
+# Acuta — System Architecture
 
-**Status:** Final v1.0 (2026-12-03)  
-**Working Name:** Recorder (codename TBD)  
+**Status:** Final v1.0 (2026-12-03; rebranded to Acuta 2026-12-06)  
+**Official Name:** Acuta  
 **License:** GPL-3.0
 
-Recorder is a Windows-first, lightweight, high-refresh-rate desktop screen recorder and non-destructive video editor built on Tauri 2 and Rust. It captures full-resolution variable-frame-rate screen footage alongside high-frequency input and focus telemetry, renders smooth spring-driven cursor and camera motion identically in a WebGPU preview and a native `wgpu` export pipeline, and guarantees sharp, no-blur zoomed exports directly from native source pixels.
+Acuta is a Windows-first, lightweight, high-refresh-rate desktop screen recorder and non-destructive video editor built on Tauri 2 and Rust. It captures full-resolution variable-frame-rate screen footage alongside high-frequency input and focus telemetry, renders smooth spring-driven cursor and camera motion identically in a WebGPU preview and a native `wgpu` export pipeline, and guarantees sharp, no-blur zoomed exports directly from native source pixels.
 
 ## Table of Contents
 

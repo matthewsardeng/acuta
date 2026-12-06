@@ -1,6 +1,6 @@
-# Recorder — Master Roadmap
+# Acuta — Master Roadmap
 
-This roadmap is the execution blueprint for building **Recorder** from an empty repository to v1.0 and beyond. All technical specifications, schemas, and risk details live in [ARCHITECTURE.md](./ARCHITECTURE.md).
+This roadmap is the execution blueprint for building **Acuta** from an empty repository to v1.0 and beyond. All technical specifications, schemas, and risk details live in [ARCHITECTURE.md](./ARCHITECTURE.md).
 
 ## How to Use This Roadmap
 

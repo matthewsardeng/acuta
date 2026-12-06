@@ -1,6 +1,6 @@
 # Contributing
 
-Recorder is distributed under the GNU General Public License, Version 3 (`GPL-3.0-only`). Technical specifications and milestones are documented in [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) and [docs/ROADMAP.md](./docs/ROADMAP.md).
+Acuta is distributed under the GNU General Public License, Version 3 (`GPL-3.0-only`). Technical specifications and milestones are documented in [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) and [docs/ROADMAP.md](./docs/ROADMAP.md).
 
 ## Development Guidelines
 

@@ -54,7 +54,7 @@ pub fn build_tray<R: Runtime>(
         None::<&str>,
     )?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, MENU_QUIT, "Quit Recorder", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, MENU_QUIT, "Quit Acuta", true, None::<&str>)?;
 
     let menu: Menu<R> = MenuBuilder::new(app)
         .items(&[
@@ -70,7 +70,7 @@ pub fn build_tray<R: Runtime>(
         .build()?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip("Recorder — Ready")
+        .tooltip("Acuta — Ready")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -146,7 +146,7 @@ pub fn sync_tray_state<R: Runtime>(
 ) {
     match phase {
         RecordingPhase::Idle => {
-            let _ = handles.tray.set_tooltip(Some("Recorder — Ready"));
+            let _ = handles.tray.set_tooltip(Some("Acuta — Ready"));
             let _ = handles
                 .toggle_record_item
                 .set_text(format!("Start Recording ({hotkey_label})"));
@@ -154,7 +154,7 @@ pub fn sync_tray_state<R: Runtime>(
             let _ = handles.toggle_pause_item.set_enabled(false);
         }
         RecordingPhase::Recording => {
-            let _ = handles.tray.set_tooltip(Some("Recorder — Recording"));
+            let _ = handles.tray.set_tooltip(Some("Acuta — Recording"));
             let _ = handles
                 .toggle_record_item
                 .set_text(format!("Stop Recording ({hotkey_label})"));
@@ -162,7 +162,7 @@ pub fn sync_tray_state<R: Runtime>(
             let _ = handles.toggle_pause_item.set_enabled(true);
         }
         RecordingPhase::Paused => {
-            let _ = handles.tray.set_tooltip(Some("Recorder — Paused"));
+            let _ = handles.tray.set_tooltip(Some("Acuta — Paused"));
             let _ = handles
                 .toggle_record_item
                 .set_text(format!("Stop Recording ({hotkey_label})"));

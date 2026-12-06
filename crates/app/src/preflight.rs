@@ -195,8 +195,7 @@ pub fn build_preflight_report(
                 severity: NoticeSeverity::Warning,
                 message: "Target window is running as Administrator (UIPI active).".to_string(),
                 action_hint: Some(
-                    "Run Recorder as administrator to capture input over elevated apps."
-                        .to_string(),
+                    "Run Acuta as administrator to capture input over elevated apps.".to_string(),
                 ),
             });
         }

@@ -76,22 +76,22 @@ impl AppSettings {
 pub fn default_settings_path() -> PathBuf {
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
         PathBuf::from(local_app_data)
-            .join("Recorder")
+            .join("Acuta")
             .join("settings.json")
     } else {
-        std::env::temp_dir().join("recorder_settings.json")
+        std::env::temp_dir().join("acuta_settings.json")
     }
 }
 
 pub fn default_recordings_dir() -> PathBuf {
     if let Ok(user_profile) = std::env::var("USERPROFILE") {
-        PathBuf::from(user_profile).join("Videos").join("Recorder")
+        PathBuf::from(user_profile).join("Videos").join("Acuta")
     } else if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
         PathBuf::from(local_app_data)
-            .join("Recorder")
+            .join("Acuta")
             .join("Recordings")
     } else {
-        std::env::temp_dir().join("Recorder")
+        std::env::temp_dir().join("Acuta")
     }
 }
 

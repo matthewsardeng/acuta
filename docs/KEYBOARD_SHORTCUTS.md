@@ -1,6 +1,6 @@
-# Recorder — Keyboard Shortcuts Reference
+# Acuta — Keyboard Shortcuts Reference
 
-Every workflow in Recorder—from capture setup and region selection to timeline editing, zooming, and exporting—is fully operable from the keyboard.
+Every workflow in Acuta—from capture setup and region selection to timeline editing, zooming, and exporting—is fully operable from the keyboard.
 
 ---
 

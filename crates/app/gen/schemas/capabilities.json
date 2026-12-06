@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Default minimal capabilities for Recorder","local":true,"windows":["main","region-overlay","recording-pill","editor","debug-viewer"],"permissions":["core:default","core:window:allow-start-dragging","updater:default"]}}
+{"default":{"identifier":"default","description":"Default minimal capabilities for Acuta","local":true,"windows":["main","region-overlay","recording-pill","editor","debug-viewer"],"permissions":["core:default","core:window:allow-start-dragging","updater:default"]}}

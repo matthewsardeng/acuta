@@ -1,8 +1,8 @@
 # Third-Party Software Notices & GPL-3.0 Compliance
 
-Recorder is distributed under the **GNU General Public License, Version 3 (`GPL-3.0-only`)** — see [LICENSE](./LICENSE) and [SOURCE_OFFER.txt](./SOURCE_OFFER.txt).
+Acuta is distributed under the **GNU General Public License, Version 3 (`GPL-3.0-only`)** — see [LICENSE](./LICENSE) and [SOURCE_OFFER.txt](./SOURCE_OFFER.txt).
 
-This file documents the third-party binaries, direct and notable transitive libraries, algorithms, and GPL-3.0 compliance details for Recorder's Windows x64 distribution.
+This file documents the third-party binaries, direct and notable transitive libraries, algorithms, and GPL-3.0 compliance details for Acuta's Windows x64 distribution.
 
 ---
 
@@ -24,7 +24,7 @@ This file documents the third-party binaries, direct and notable transitive libr
   - `swresample-6.dll`
   - `swscale-9.dll`
   - `ffmpeg.exe`
-- **Notable Compiled-In Libraries Used by Recorder:** `libx264` (GPL), `libx265` (GPL), `libvpx` (BSD), `libaom` / `libsvtav1` (BSD), `libopus` (BSD), `libvmaf` (BSD-2-Clause-Patent), and Windows hardware acceleration bindings (`nvenc`, `amf`, `libvpl`, `d3d11va`). See `licenses/FFMPEG-README.txt` for the complete build library manifest.
+- **Notable Compiled-In Libraries Used by Acuta:** `libx264` (GPL), `libx265` (GPL), `libvpx` (BSD), `libaom` / `libsvtav1` (BSD), `libopus` (BSD), `libvmaf` (BSD-2-Clause-Patent), and Windows hardware acceleration bindings (`nvenc`, `amf`, `libvpl`, `d3d11va`). See `licenses/FFMPEG-README.txt` for the complete build library manifest.
 - **Corresponding Source Offer:** See [SOURCE_OFFER.txt](./SOURCE_OFFER.txt) (`licenses/SOURCE_OFFER.txt`).
 
 ---
