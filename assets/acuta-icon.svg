@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <title>Acuta Icon</title>
+  <defs>
+    <linearGradient id="chassis-bg" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1A1A20" />
+      <stop offset="55%" stop-color="#111114" />
+      <stop offset="100%" stop-color="#0B0B0E" />
+    </linearGradient>
+    <linearGradient id="chassis-rim" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6C6C78" />
+      <stop offset="50%" stop-color="#3E3E47" />
+      <stop offset="100%" stop-color="#2C2C34" />
+    </linearGradient>
+    <linearGradient id="record-core" x1="294" y1="258" x2="294" y2="330" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F03838" />
+      <stop offset="100%" stop-color="#D62222" />
+    </linearGradient>
+  </defs>
+
+  <g id="chassis">
+    <rect
+      x="24"
+      y="24"
+      width="464"
+      height="464"
+      rx="108"
+      ry="108"
+      fill="url(#chassis-bg)"
+      stroke="url(#chassis-rim)"
+      stroke-width="4"
+    />
+  </g>
+
+  <g id="emblem">
+    <path
+      id="outer-display-rail"
+      fill="#F4F4F6"
+      d="M 168 114 H 384 Q 398 114 398 128 V 144 Q 398 158 384 158 H 168 Q 158 158 158 168 V 384 Q 158 398 144 398 H 128 Q 114 398 114 384 V 168 A 54 54 0 0 1 168 114 Z"
+    />
+    <path
+      id="inner-zoom-frame"
+      fill="#F4F4F6"
+      fill-rule="evenodd"
+      d="M 198 190 H 380 Q 398 190 398 208 V 344 A 54 54 0 0 1 344 398 H 208 Q 190 398 190 380 V 198 Q 190 190 198 190 Z M 228 224 H 358 Q 364 224 364 230 V 344 A 20 20 0 0 1 344 364 H 230 Q 224 364 224 358 V 228 Q 224 224 228 224 Z"
+    />
+    <circle id="crimson-focus-core" cx="294" cy="294" r="36" fill="url(#record-core)" />
+  </g>
+</svg>
