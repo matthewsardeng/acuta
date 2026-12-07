@@ -31,12 +31,51 @@ pub struct WindowEnumOptions {
     pub thumbnail_max_size: Option<(u32, u32)>,
 }
 
+pub const MIN_CAPTURABLE_WINDOW_PX: u32 = 32;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowAvailability {
+    Capturable,
+    Closed,
+    Minimized,
+    HiddenOrCloaked,
+}
+
+pub fn classify_window_availability(
+    exists: bool,
+    visible: bool,
+    minimized: bool,
+    cloaked: bool,
+    bounds_px: RectPx,
+) -> WindowAvailability {
+    if !exists {
+        return WindowAvailability::Closed;
+    }
+    if minimized {
+        return WindowAvailability::Minimized;
+    }
+    if !visible
+        || cloaked
+        || bounds_px.width < MIN_CAPTURABLE_WINDOW_PX
+        || bounds_px.height < MIN_CAPTURABLE_WINDOW_PX
+    {
+        return WindowAvailability::HiddenOrCloaked;
+    }
+    WindowAvailability::Capturable
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct WindowFilterCandidate<'a> {
     pub visible: bool,
     pub minimized: bool,
     pub cloaked: bool,
     pub is_tool_window: bool,
+    pub is_root_window: bool,
+    pub is_child_style: bool,
+    pub is_no_activate_overlay: bool,
+    pub is_click_through_layered: bool,
+    pub has_visible_owner: bool,
     pub title: &'a str,
     pub class_name: &'a str,
     pub bounds_px: RectPx,
@@ -51,16 +90,41 @@ const EXCLUDED_SHELL_CLASSES: &[&str] = &[
     "Shell_TrayWnd",
     "Shell_SecondaryTrayWnd",
     "Windows.UI.Core.CoreWindow",
+    "ApplicationManager_ImmersiveShellWindow",
+    "MultitaskingViewFrame",
+    "ForegroundStaging",
+    "Windows.UI.Composition.DesktopWindowContentBridge",
+    "Xaml_WindowedPopupClass",
+    "PopupHost",
+    "Shell_InputSwitchTopLevelWindow",
+    "NotifyIconOverflowWindow",
+    "TopLevelWindowForOverflowXamlIsland",
+    "TaskListThumbnailWnd",
+    "EdgeUiInputTopWndClass",
+    "DummyDWMListenerWindow",
 ];
 
 pub fn is_capturable_window_candidate(c: &WindowFilterCandidate<'_>) -> bool {
-    if !c.visible || c.minimized || c.cloaked || c.is_tool_window || c.bounds_px.is_empty() {
+    if !c.visible
+        || c.minimized
+        || c.cloaked
+        || c.is_tool_window
+        || !c.is_root_window
+        || c.is_child_style
+        || c.is_no_activate_overlay
+        || c.is_click_through_layered
+        || c.has_visible_owner
+    {
+        return false;
+    }
+    if c.bounds_px.width < MIN_CAPTURABLE_WINDOW_PX || c.bounds_px.height < MIN_CAPTURABLE_WINDOW_PX
+    {
         return false;
     }
     if c.title.trim().is_empty() {
         return false;
     }
-    if !c.include_own_process && c.pid == c.own_pid {
+    if c.pid == 0 || (!c.include_own_process && c.pid == c.own_pid) {
         return false;
     }
     if EXCLUDED_SHELL_CLASSES.contains(&c.class_name) {
@@ -190,6 +254,16 @@ pub fn is_current_process_elevated() -> bool {
 }
 
 #[cfg(target_os = "windows")]
+pub fn inspect_window_availability(hwnd: isize) -> WindowAvailability {
+    win_impl::inspect_window_availability(hwnd)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn inspect_window_availability(_hwnd: isize) -> WindowAvailability {
+    WindowAvailability::Capturable
+}
+
+#[cfg(target_os = "windows")]
 pub fn inspect_window_security(hwnd: isize) -> WindowSecurityStatus {
     win_impl::inspect_window_security(hwnd)
 }
@@ -228,10 +302,12 @@ mod win_impl {
         PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetWindowDisplayAffinity, GetWindowLongW, GetWindowRect,
-        GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic,
-        IsWindowVisible, SetWindowDisplayAffinity, GWL_EXSTYLE, WINDOW_DISPLAY_AFFINITY,
-        WS_EX_TOOLWINDOW,
+        EnumWindows, GetAncestor, GetClassNameW, GetWindow, GetWindowDisplayAffinity,
+        GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible,
+        SetWindowDisplayAffinity, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GW_OWNER,
+        WINDOW_DISPLAY_AFFINITY, WS_CHILD, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
     };
 
     const PW_RENDERFULLCONTENT: u32 = 2;
@@ -397,8 +473,20 @@ mod win_impl {
             return BOOL(1);
         }
         let minimized = IsIconic(hwnd).as_bool();
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
         let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
         let is_tool_window = (ex_style & WS_EX_TOOLWINDOW.0) != 0;
+        let is_app_window = (ex_style & WS_EX_APPWINDOW.0) != 0;
+        let is_root_window = GetAncestor(hwnd, GA_ROOT) == hwnd;
+        let is_child_style = (style & WS_CHILD.0) != 0;
+        let is_no_activate_overlay = (ex_style & WS_EX_NOACTIVATE.0) != 0 && !is_app_window;
+        let is_click_through_layered = (ex_style & WS_EX_LAYERED.0) != 0
+            && (ex_style & WS_EX_TRANSPARENT.0) != 0
+            && !is_app_window;
+        let has_visible_owner = !is_app_window
+            && GetWindow(hwnd, GW_OWNER)
+                .ok()
+                .is_some_and(|owner| !owner.is_invalid() && IsWindowVisible(owner).as_bool());
         let cloaked = window_is_cloaked(hwnd);
         let title = window_title(hwnd);
         let class_name = window_class_name(hwnd);
@@ -412,6 +500,11 @@ mod win_impl {
             minimized,
             cloaked,
             is_tool_window,
+            is_root_window,
+            is_child_style,
+            is_no_activate_overlay,
+            is_click_through_layered,
+            has_visible_owner,
             title: &title,
             class_name: &class_name,
             bounds_px,
@@ -643,6 +736,22 @@ mod win_impl {
         process_handle_is_elevated(current).unwrap_or(false)
     }
 
+    pub fn inspect_window_availability(hwnd_raw: isize) -> WindowAvailability {
+        if hwnd_raw == 0 {
+            return WindowAvailability::Closed;
+        }
+        let hwnd = HWND(hwnd_raw as *mut c_void);
+        let exists = unsafe { IsWindow(Some(hwnd)).as_bool() };
+        if !exists {
+            return WindowAvailability::Closed;
+        }
+        let minimized = unsafe { IsIconic(hwnd).as_bool() };
+        let visible = unsafe { IsWindowVisible(hwnd).as_bool() };
+        let cloaked = window_is_cloaked(hwnd);
+        let bounds_px = window_bounds_px(hwnd);
+        classify_window_availability(exists, visible, minimized, cloaked, bounds_px)
+    }
+
     pub fn inspect_window_security(hwnd: isize) -> WindowSecurityStatus {
         let is_self_elevated = is_current_process_elevated();
         if hwnd == 0 {
@@ -697,6 +806,11 @@ mod tests {
             minimized: false,
             cloaked: false,
             is_tool_window: false,
+            is_root_window: true,
+            is_child_style: false,
+            is_no_activate_overlay: false,
+            is_click_through_layered: false,
+            has_visible_owner: false,
             title: "Recorder — Visual Studio Code",
             class_name: "Chrome_WidgetWin_1",
             bounds_px: RectPx {
@@ -732,6 +846,26 @@ mod tests {
         assert!(!is_capturable_window_candidate(&c));
 
         let mut c = valid_candidate();
+        c.is_root_window = false;
+        assert!(!is_capturable_window_candidate(&c));
+
+        let mut c = valid_candidate();
+        c.is_child_style = true;
+        assert!(!is_capturable_window_candidate(&c));
+
+        let mut c = valid_candidate();
+        c.is_no_activate_overlay = true;
+        assert!(!is_capturable_window_candidate(&c));
+
+        let mut c = valid_candidate();
+        c.is_click_through_layered = true;
+        assert!(!is_capturable_window_candidate(&c));
+
+        let mut c = valid_candidate();
+        c.has_visible_owner = true;
+        assert!(!is_capturable_window_candidate(&c));
+
+        let mut c = valid_candidate();
         c.title = "   ";
         assert!(!is_capturable_window_candidate(&c));
 
@@ -744,23 +878,93 @@ mod tests {
         };
         assert!(!is_capturable_window_candidate(&c));
 
+        let mut c = valid_candidate();
+        c.bounds_px = RectPx {
+            x: 0,
+            y: 0,
+            width: 24,
+            height: 500,
+        };
+        assert!(!is_capturable_window_candidate(&c));
+
         for shell in [
             "Progman",
             "WorkerW",
             "Shell_TrayWnd",
             "Shell_SecondaryTrayWnd",
             "Windows.UI.Core.CoreWindow",
+            "ApplicationManager_ImmersiveShellWindow",
+            "MultitaskingViewFrame",
+            "ForegroundStaging",
+            "Windows.UI.Composition.DesktopWindowContentBridge",
+            "Xaml_WindowedPopupClass",
+            "PopupHost",
+            "Shell_InputSwitchTopLevelWindow",
+            "NotifyIconOverflowWindow",
+            "TopLevelWindowForOverflowXamlIsland",
+            "TaskListThumbnailWnd",
+            "EdgeUiInputTopWndClass",
+            "DummyDWMListenerWindow",
         ] {
             let mut c = valid_candidate();
             c.class_name = shell;
             assert!(!is_capturable_window_candidate(&c), "shell class {shell}");
         }
 
+        let mut zero_pid = valid_candidate();
+        zero_pid.pid = 0;
+        assert!(!is_capturable_window_candidate(&zero_pid));
+
         let mut own = valid_candidate();
         own.pid = own.own_pid;
         assert!(!is_capturable_window_candidate(&own));
         own.include_own_process = true;
         assert!(is_capturable_window_candidate(&own));
+    }
+
+    #[test]
+    fn classify_window_availability_distinguishes_closed_minimized_hidden_and_capturable() {
+        let normal = RectPx {
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 600,
+        };
+        assert_eq!(
+            classify_window_availability(false, true, false, false, normal),
+            WindowAvailability::Closed
+        );
+        assert_eq!(
+            classify_window_availability(true, true, true, false, normal),
+            WindowAvailability::Minimized
+        );
+        assert_eq!(
+            classify_window_availability(true, false, false, false, normal),
+            WindowAvailability::HiddenOrCloaked
+        );
+        assert_eq!(
+            classify_window_availability(true, true, false, true, normal),
+            WindowAvailability::HiddenOrCloaked
+        );
+        assert_eq!(
+            classify_window_availability(
+                true,
+                true,
+                false,
+                false,
+                RectPx {
+                    x: 0,
+                    y: 0,
+                    width: 16,
+                    height: 600
+                }
+            ),
+            WindowAvailability::HiddenOrCloaked
+        );
+        assert_eq!(
+            classify_window_availability(true, true, false, false, normal),
+            WindowAvailability::Capturable
+        );
     }
 
     #[test]
@@ -861,5 +1065,55 @@ mod tests {
         unsafe {
             let _ = DestroyWindow(HWND(hwnd.0));
         }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn inspect_window_availability_tracks_closed_and_minimized_windows() {
+        use windows::core::w;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, ShowWindow, SW_MINIMIZE, SW_RESTORE,
+            WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        };
+
+        assert_eq!(inspect_window_availability(0), WindowAvailability::Closed);
+
+        let hwnd = unsafe {
+            CreateWindowExW(
+                Default::default(),
+                w!("STATIC"),
+                w!("AcutaAvailabilityTest"),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                100,
+                100,
+                320,
+                240,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("CreateWindowExW should succeed");
+        let raw = hwnd.0 as isize;
+        assert_eq!(
+            inspect_window_availability(raw),
+            WindowAvailability::Capturable
+        );
+
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_MINIMIZE);
+        }
+        assert_eq!(
+            inspect_window_availability(raw),
+            WindowAvailability::Minimized
+        );
+
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = DestroyWindow(HWND(hwnd.0));
+        }
+        assert_eq!(inspect_window_availability(raw), WindowAvailability::Closed);
     }
 }

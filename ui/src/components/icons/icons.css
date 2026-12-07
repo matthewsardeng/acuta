@@ -13,7 +13,6 @@
     var(--duration-normal) var(--ease-snappy);
 }
 
-:where(button, [role="button"]):hover .rec-icon--record .rec-icon__core,
 .rec-icon--record[data-active="true"] .rec-icon__core {
   transform: scale(0.84);
 }
@@ -22,59 +21,40 @@
   transform: scale(1.05);
 }
 
-:where(button, [role="button"]):hover .rec-icon--stop .rec-icon__body {
-  transform: scale(0.92);
-}
-
-:where(button, [role="button"]):active .rec-icon--stop .rec-icon__body,
 .rec-icon--stop[data-active="true"] .rec-icon__body {
   transform: scale(0.84);
 }
 
-:where(button, [role="button"]):hover .rec-icon--pause .rec-icon__bar-left,
 .rec-icon--pause[data-active="true"] .rec-icon__bar-left {
   transform: translateX(-0.75px);
 }
 
-:where(button, [role="button"]):hover .rec-icon--pause .rec-icon__bar-right,
 .rec-icon--pause[data-active="true"] .rec-icon__bar-right {
   transform: translateX(0.75px);
 }
 
-:where(button, [role="button"]):hover .rec-icon--display .rec-icon__screen,
 .rec-icon--display[data-active="true"] .rec-icon__screen {
   transform: translateY(-0.75px);
 }
 
-:where(button, [role="button"]):hover .rec-icon--window .rec-icon__dots,
 .rec-icon--window[data-active="true"] .rec-icon__dots {
   transform: scale(1.18);
 }
 
-:where(button, [role="button"]):hover .rec-icon--region .rec-icon__tl,
 .rec-icon--region[data-active="true"] .rec-icon__tl {
   transform: translate(0.75px, 0.75px);
 }
 
-:where(button, [role="button"]):hover .rec-icon--region .rec-icon__tr,
 .rec-icon--region[data-active="true"] .rec-icon__tr {
   transform: translate(-0.75px, 0.75px);
 }
 
-:where(button, [role="button"]):hover .rec-icon--region .rec-icon__bl,
 .rec-icon--region[data-active="true"] .rec-icon__bl {
   transform: translate(0.75px, -0.75px);
 }
 
-:where(button, [role="button"]):hover .rec-icon--region .rec-icon__br,
 .rec-icon--region[data-active="true"] .rec-icon__br {
   transform: translate(-0.75px, -0.75px);
-}
-
-:where(button, [role="button"]):hover
-  .rec-icon--mic:not([data-muted="true"])
-  .rec-icon__capsule {
-  transform: translateY(-0.75px);
 }
 
 .rec-icon__slash {
@@ -93,18 +73,6 @@
   opacity: 0.55;
 }
 
-:where(button, [role="button"]):hover
-  .rec-icon--speaker:not([data-muted="true"])
-  .rec-icon__wave-inner {
-  transform: translateX(0.65px);
-}
-
-:where(button, [role="button"]):hover
-  .rec-icon--speaker:not([data-muted="true"])
-  .rec-icon__wave-outer {
-  transform: translateX(1.25px);
-}
-
 .rec-icon--speaker[data-muted="true"] .rec-icon__wave-inner,
 .rec-icon--speaker[data-muted="true"] .rec-icon__wave-outer {
   opacity: 0;
@@ -115,68 +83,174 @@
   opacity: 0.6;
 }
 
-:where(button, [role="button"]):hover .rec-icon--cut .rec-icon__blade-top,
 .rec-icon--cut[data-active="true"] .rec-icon__blade-top {
   transform: rotate(-10deg);
 }
 
-:where(button, [role="button"]):hover .rec-icon--cut .rec-icon__blade-bottom,
 .rec-icon--cut[data-active="true"] .rec-icon__blade-bottom {
   transform: rotate(10deg);
 }
 
-:where(button, [role="button"]):hover .rec-icon--trim .rec-icon__bracket-left,
 .rec-icon--trim[data-active="true"] .rec-icon__bracket-left {
   transform: translateX(0.9px);
 }
 
-:where(button, [role="button"]):hover .rec-icon--trim .rec-icon__bracket-right,
 .rec-icon--trim[data-active="true"] .rec-icon__bracket-right {
   transform: translateX(-0.9px);
 }
 
-:where(button, [role="button"]):hover .rec-icon--zoom-in .rec-icon__lens,
 .rec-icon--zoom-in[data-active="true"] .rec-icon__lens {
   transform: scale(1.08);
 }
 
-:where(button, [role="button"]):hover .rec-icon--zoom-out .rec-icon__lens,
 .rec-icon--zoom-out[data-active="true"] .rec-icon__lens {
   transform: scale(0.92);
 }
 
-:where(button, [role="button"]):hover .rec-icon--magnet .rec-icon__magnet-body,
 .rec-icon--magnet[data-active="true"] .rec-icon__magnet-body {
   transform: translateY(-0.75px) scale(1.05);
 }
 
-:where(button, [role="button"]):hover .rec-icon--magnet .rec-icon__poles,
 .rec-icon--magnet[data-active="true"] .rec-icon__poles {
   transform: translateY(-1px);
 }
 
-:where(button, [role="button"]):hover:not(:disabled)
-  .rec-icon--undo
-  .rec-icon__arc,
 .rec-icon--undo[data-active="true"] .rec-icon__arc {
   transform: rotate(-12deg);
 }
 
-:where(button, [role="button"]):hover:not(:disabled)
-  .rec-icon--redo
-  .rec-icon__arc,
 .rec-icon--redo[data-active="true"] .rec-icon__arc {
   transform: rotate(12deg);
 }
 
-:where(button, [role="button"]):hover .rec-icon--play .rec-icon__triangle,
 .rec-icon--play[data-active="true"] .rec-icon__triangle {
   transform: translateX(0.75px);
 }
 
-:where(button, [role="button"]):hover .rec-icon--export .rec-icon__arrow,
 .rec-icon--export[data-active="true"] .rec-icon__arrow {
   transform: translateY(-1.25px);
+}
+
+@media (hover: hover) {
+  :where(button, [role="button"]):hover .rec-icon--record .rec-icon__core {
+    transform: scale(0.84);
+  }
+
+  :where(button, [role="button"]):hover .rec-icon--stop .rec-icon__body {
+    transform: scale(0.92);
+  }
+
+  :where(button, [role="button"]):hover .rec-icon--pause .rec-icon__bar-left {
+    transform: translateX(-0.75px);
+  }
+
+  :where(button, [role="button"]):hover .rec-icon--pause .rec-icon__bar-right {
+    transform: translateX(0.75px);
+  }
+
+  :where(button, [role="button"]):hover .rec-icon--display .rec-icon__screen {
+    transform: translateY(-0.75px);
+  }
+
+  :where(button, [role="button"]):hover .rec-icon--window .rec-icon__dots {
+    transform: scale(1.18);
+  }
+
+  :where(button, [role="button"]):hover .rec-icon--region .rec-icon__tl {
+    transform: translate(0.75px, 0.75px);
+  }
+
+  :where(button, [role="button"]):hover .rec-icon--region .rec-icon__tr {
+    transform: translate(-0.75px, 0.75px);
+  }
+
+  :where(button, [role="button"]):hover .rec-icon--region .rec-icon__bl {
+    transform: translate(0.75px, -0.75px);
+  }
+
+  :where(button, [role="button"]):hover .rec-icon--region .rec-icon__br {
+    transform: translate(-0.75px, -0.75px);
+  }
+
+  :where(button, [role="button"]):hover
+    .rec-icon--mic:not([data-muted="true"])
+    .rec-icon__capsule {
+    transform: translateY(-0.75px);
+  }
+
+  :where(button, [role="button"]):hover
+    .rec-icon--speaker:not([data-muted="true"])
+    .rec-icon__wave-inner {
+    transform: translateX(0.65px);
+  }
+
+  :where(button, [role="button"]):hover
+    .rec-icon--speaker:not([data-muted="true"])
+    .rec-icon__wave-outer {
+    transform: translateX(1.25px);
+  }
+
+  :where(button, [role="button"]):hover .rec-icon--cut .rec-icon__blade-top {
+    transform: rotate(-10deg);
+  }
+
+  :where(button, [role="button"]):hover .rec-icon--cut .rec-icon__blade-bottom {
+    transform: rotate(10deg);
+  }
+
+  :where(button, [role="button"]):hover
+    .rec-icon--trim
+    .rec-icon__bracket-left {
+    transform: translateX(0.9px);
+  }
+
+  :where(button, [role="button"]):hover
+    .rec-icon--trim
+    .rec-icon__bracket-right {
+    transform: translateX(-0.9px);
+  }
+
+  :where(button, [role="button"]):hover .rec-icon--zoom-in .rec-icon__lens {
+    transform: scale(1.08);
+  }
+
+  :where(button, [role="button"]):hover .rec-icon--zoom-out .rec-icon__lens {
+    transform: scale(0.92);
+  }
+
+  :where(button, [role="button"]):hover
+    .rec-icon--magnet
+    .rec-icon__magnet-body {
+    transform: translateY(-0.75px) scale(1.05);
+  }
+
+  :where(button, [role="button"]):hover .rec-icon--magnet .rec-icon__poles {
+    transform: translateY(-1px);
+  }
+
+  :where(button, [role="button"]):hover:not(:disabled)
+    .rec-icon--undo
+    .rec-icon__arc {
+    transform: rotate(-12deg);
+  }
+
+  :where(button, [role="button"]):hover:not(:disabled)
+    .rec-icon--redo
+    .rec-icon__arc {
+    transform: rotate(12deg);
+  }
+
+  :where(button, [role="button"]):hover .rec-icon--play .rec-icon__triangle {
+    transform: translateX(0.75px);
+  }
+
+  :where(button, [role="button"]):hover .rec-icon--export .rec-icon__arrow {
+    transform: translateY(-1.25px);
+  }
+}
+
+:where(button, [role="button"]):active .rec-icon--stop .rec-icon__body {
+  transform: scale(0.84);
 }
 
 @media (prefers-reduced-motion: reduce) {

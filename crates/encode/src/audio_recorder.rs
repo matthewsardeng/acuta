@@ -188,91 +188,141 @@ pub struct DualAudioConfig {
 }
 
 #[cfg(target_os = "windows")]
+pub struct DualAudioStartOutcome {
+    pub recorder: Option<DualAudioRecorder>,
+    pub warnings: Vec<String>,
+}
+
+#[cfg(target_os = "windows")]
 pub struct DualAudioRecorder {
     handles: Vec<AudioTrackHandle>,
 }
 
 #[cfg(target_os = "windows")]
 impl DualAudioRecorder {
-    pub fn start(config: DualAudioConfig) -> Result<Self, EncodeError> {
+    fn start_single_track(
+        config: &DualAudioConfig,
+        kind: AudioCaptureKind,
+        device_id: Option<String>,
+    ) -> Result<AudioTrackHandle, EncodeError> {
         use crate::audio_encoder::{AudioEncodeConfig, FfmpegOpusEncoder};
         use capture_win::{qpc_now, AudioCaptureConfig, AudioCaptureSource, WasapiAudioSource};
 
+        let (label, thread_name, track_kind) = match kind {
+            AudioCaptureKind::SystemLoopback => (
+                "system loopback",
+                "recorder-audio-system",
+                AudioTrackKind::System,
+            ),
+            AudioCaptureKind::Microphone => {
+                ("microphone", "recorder-audio-mic", AudioTrackKind::Mic)
+            }
+        };
+
+        let cap_cfg = AudioCaptureConfig {
+            kind,
+            device_id,
+            buffer_duration_ms: 100,
+        };
+        let source = WasapiAudioSource::open(cap_cfg)
+            .map_err(|e| EncodeError::Io(format!("open {label} WASAPI failed: {e}")))?;
+        let fmt = source.format();
+        let file_name = track_kind.default_filename().to_string();
+        let enc_cfg = AudioEncodeConfig::from_input(
+            fmt.sample_rate,
+            fmt.channels,
+            config.output_dir.join(&file_name),
+        );
+        let encoder = FfmpegOpusEncoder::new(enc_cfg)?;
+        spawn_track_worker(
+            thread_name,
+            source,
+            encoder,
+            file_name,
+            config.t0_qpc,
+            config.qpc_freq,
+            qpc_now,
+        )
+    }
+
+    pub fn start(config: DualAudioConfig) -> Result<Self, EncodeError> {
         std::fs::create_dir_all(&config.output_dir)
             .map_err(|e| EncodeError::Io(format!("create_dir_all failed: {e}")))?;
 
         let mut handles = Vec::new();
 
         if config.record_system {
-            let cap_cfg = AudioCaptureConfig {
-                kind: AudioCaptureKind::SystemLoopback,
-                device_id: config.system_device_id.clone(),
-                buffer_duration_ms: 100,
-            };
-            let source = WasapiAudioSource::open(cap_cfg)
-                .map_err(|e| EncodeError::Io(format!("open system loopback WASAPI failed: {e}")))?;
-            let fmt = source.format();
-            let file_name = AudioTrackKind::System.default_filename().to_string();
-            let enc_cfg = AudioEncodeConfig::from_input(
-                fmt.sample_rate,
-                fmt.channels,
-                config.output_dir.join(&file_name),
-            );
-            let encoder = FfmpegOpusEncoder::new(enc_cfg)?;
-            handles.push(spawn_track_worker(
-                "recorder-audio-system",
-                source,
-                encoder,
-                file_name,
-                config.t0_qpc,
-                config.qpc_freq,
-                qpc_now,
+            handles.push(Self::start_single_track(
+                &config,
+                AudioCaptureKind::SystemLoopback,
+                config.system_device_id.clone(),
             )?);
         }
 
         if config.record_mic {
-            let cap_cfg = AudioCaptureConfig {
-                kind: AudioCaptureKind::Microphone,
-                device_id: config.mic_device_id.clone(),
-                buffer_duration_ms: 100,
-            };
-            let source = match WasapiAudioSource::open(cap_cfg) {
-                Ok(s) => s,
-                Err(e) => {
-                    for h in handles {
-                        let _ = h.stop();
-                    }
-                    return Err(EncodeError::Io(format!("open mic WASAPI failed: {e}")));
-                }
-            };
-            let fmt = source.format();
-            let file_name = AudioTrackKind::Mic.default_filename().to_string();
-            let enc_cfg = AudioEncodeConfig::from_input(
-                fmt.sample_rate,
-                fmt.channels,
-                config.output_dir.join(&file_name),
-            );
-            let encoder = match FfmpegOpusEncoder::new(enc_cfg) {
-                Ok(enc) => enc,
+            match Self::start_single_track(
+                &config,
+                AudioCaptureKind::Microphone,
+                config.mic_device_id.clone(),
+            ) {
+                Ok(h) => handles.push(h),
                 Err(err) => {
                     for h in handles {
                         let _ = h.stop();
                     }
                     return Err(err);
                 }
-            };
-            handles.push(spawn_track_worker(
-                "recorder-audio-mic",
-                source,
-                encoder,
-                file_name,
-                config.t0_qpc,
-                config.qpc_freq,
-                qpc_now,
-            )?);
+            }
         }
 
         Ok(Self { handles })
+    }
+
+    /// Starts each requested audio track independently so a missing, unplugged,
+    /// or permission-denied microphone or speaker degrades gracefully with a
+    /// clear warning instead of aborting video capture.
+    pub fn start_best_effort(config: DualAudioConfig) -> DualAudioStartOutcome {
+        let mut warnings = Vec::new();
+        if let Err(e) = std::fs::create_dir_all(&config.output_dir) {
+            warnings.push(format!(
+                "Audio disabled: failed to prepare recording directory ({e})."
+            ));
+            return DualAudioStartOutcome {
+                recorder: None,
+                warnings,
+            };
+        }
+
+        let mut handles = Vec::new();
+
+        if config.record_system {
+            match Self::start_single_track(
+                &config,
+                AudioCaptureKind::SystemLoopback,
+                config.system_device_id.clone(),
+            ) {
+                Ok(h) => handles.push(h),
+                Err(err) => warnings.push(format!(
+                    "System audio unavailable ({err}) — continuing without system audio."
+                )),
+            }
+        }
+
+        if config.record_mic {
+            match Self::start_single_track(
+                &config,
+                AudioCaptureKind::Microphone,
+                config.mic_device_id.clone(),
+            ) {
+                Ok(h) => handles.push(h),
+                Err(err) => warnings.push(format!(
+                    "Microphone unavailable ({err}) — continuing without microphone audio."
+                )),
+            }
+        }
+
+        let recorder = (!handles.is_empty()).then_some(Self { handles });
+        DualAudioStartOutcome { recorder, warnings }
     }
 
     pub fn set_paused(&self, paused: bool) {
@@ -301,5 +351,57 @@ impl DualAudioRecorder {
                 .map_err(|e| EncodeError::Io(format!("write recording.json failed: {e}")))?;
         }
         Ok(tracks)
+    }
+
+    pub fn stop_best_effort_and_record_manifest(
+        mut self,
+        manifest: &mut RecordingManifest,
+        manifest_path: Option<&Path>,
+    ) -> Result<(Vec<AudioTrackMetadata>, Vec<String>), EncodeError> {
+        for h in &self.handles {
+            h.request_stop();
+        }
+        let mut tracks = Vec::with_capacity(self.handles.len());
+        let mut warnings = Vec::new();
+        for h in self.handles.drain(..) {
+            match h.stop() {
+                Ok(meta) => {
+                    manifest.upsert_audio_track(meta.clone());
+                    tracks.push(meta);
+                }
+                Err(err) => warnings.push(format!("Audio track finalized with warning: {err}")),
+            }
+        }
+        if let Some(path) = manifest_path {
+            manifest
+                .write_to_file(path)
+                .map_err(|e| EncodeError::Io(format!("write recording.json failed: {e}")))?;
+        }
+        Ok((tracks, warnings))
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_best_effort_degrades_gracefully_with_warnings_when_devices_are_missing() {
+        let dir =
+            std::env::temp_dir().join(format!("acuta_audio_graceful_test_{}", std::process::id()));
+        let outcome = DualAudioRecorder::start_best_effort(DualAudioConfig {
+            output_dir: dir.clone(),
+            t0_qpc: 0,
+            qpc_freq: 10_000_000,
+            record_system: true,
+            system_device_id: Some("nonexistent-system-device-id".to_string()),
+            record_mic: true,
+            mic_device_id: Some("nonexistent-mic-device-id".to_string()),
+        });
+        assert!(outcome.recorder.is_none());
+        assert_eq!(outcome.warnings.len(), 2);
+        assert!(outcome.warnings[0].contains("System audio unavailable"));
+        assert!(outcome.warnings[1].contains("Microphone unavailable"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

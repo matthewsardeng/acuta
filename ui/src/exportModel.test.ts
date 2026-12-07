@@ -145,7 +145,10 @@ describe("Export Dialog Model & UX Guardrails (M4.4)", () => {
     );
     expect(sanitizeExportFilenameStem("...")).toBe("recording_export");
     expect(
-      buildDefaultExportFilename("C:\\Videos\\Recorder\\rec_2026_demo", "high"),
+      buildDefaultExportFilename(
+        String.raw`C:\Videos\Recorder\rec_2026_demo`,
+        "high",
+      ),
     ).toBe("rec_2026_demo_high");
     expect(isExportActive("running")).toBe(true);
     expect(isExportActive("cancelling")).toBe(true);

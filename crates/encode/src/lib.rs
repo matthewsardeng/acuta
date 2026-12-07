@@ -15,9 +15,9 @@ pub use audio_encoder::{
     AudioEncodeConfig, AudioEncodeStats, AudioEncoder, DEFAULT_MONO_OPUS_BITRATE_BPS,
     DEFAULT_STEREO_OPUS_BITRATE_BPS, OPUS_SAMPLE_RATE,
 };
-#[cfg(target_os = "windows")]
-pub use audio_recorder::DualAudioRecorder;
 pub use audio_recorder::{spawn_track_worker, AudioTrackHandle, DualAudioConfig};
+#[cfg(target_os = "windows")]
+pub use audio_recorder::{DualAudioRecorder, DualAudioStartOutcome};
 pub use encoder::{
     compute_bitrate_ceiling_bps, compute_gop_frames, compute_gop_us, evaluate_throughput_budget,
     fallback_chain, validate_dimensions, AudioMuxConfig, ChromaFormat, CodecKind, ContainerFormat,

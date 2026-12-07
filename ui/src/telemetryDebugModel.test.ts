@@ -11,7 +11,7 @@ import {
 
 describe("TelemetryDebugModel (M2.5)", () => {
   it("parses hex and decimal HWND tokens", () => {
-    expect(parseHwndToken("0x42A0")).toBe(0x42a0);
+    expect(parseHwndToken("0x42A0")).toBe(0x42_a0);
     expect(parseHwndToken("0X10")).toBe(16);
     expect(parseHwndToken("1024")).toBe(1024);
     expect(parseHwndToken("")).toBeNull();

@@ -187,13 +187,14 @@ pub fn open_or_create_project(
     let media_url = register_recording_video(&valid_dir, &manifest, registry)?;
     let frame_rate_hint = infer_frame_rate_hint(&manifest);
 
+    let display_dir = crate::export_manager::format_path_for_explorer(&valid_dir);
     let project_path = project_path_for_recording(&valid_dir, recordings_root)?;
     let (project, created_new) = if project_path.is_file() {
         let loaded = ProjectFile::read_from_file(&project_path)
             .map_err(|e| format!("failed to read project.json: {e}"))?;
         (loaded, false)
     } else {
-        let mut fresh = ProjectFile::new(valid_dir.to_string_lossy().into_owned());
+        let mut fresh = ProjectFile::new(display_dir.clone());
         fresh.edits = default_edits_from_manifest(&manifest, duration_us);
         save_project_file(&project_path, &fresh, recordings_root)?;
         (fresh, true)
@@ -201,7 +202,7 @@ pub fn open_or_create_project(
 
     Ok(EditorProjectWorkspace {
         project_path: project_path.to_string_lossy().into_owned(),
-        recording_folder: valid_dir.to_string_lossy().into_owned(),
+        recording_folder: display_dir,
         media_url,
         frame_rate_hint,
         duration_us,
@@ -555,6 +556,10 @@ mod tests {
         let registry = MediaRegistry::default();
         let ws = open_or_create_project(&rec, &root, &registry).expect("open with clicks");
         assert_eq!(ws.click_timestamps_us, vec![1_500_000, 7_250_000]);
+
+        let listed = crate::debug_viewer::list_recent_recordings(&root, 10);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(ws.recording_folder, listed[0].folder);
 
         let _ = std::fs::remove_dir_all(&root);
     }

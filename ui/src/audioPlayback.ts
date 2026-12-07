@@ -40,14 +40,14 @@ interface LoadedAudioTrack {
 
 export class AudioPlaybackEngine {
   private ctx: AudioContext | null = null;
-  private tracks: LoadedAudioTrack[] = [];
+  private tracks: Array<LoadedAudioTrack> = [];
   private playing = false;
   private anchorCtxTimeSec = 0;
   private anchorMediaTimeUs = 0;
   private lastMix: AudioProjectSettings | null = null;
 
   async loadTracks(
-    tracks: readonly PreviewAudioTrack[],
+    tracks: ReadonlyArray<PreviewAudioTrack>,
     mix: AudioProjectSettings | null,
   ): Promise<void> {
     this.stopSources();
@@ -64,13 +64,17 @@ export class AudioPlaybackEngine {
     for (const meta of tracks) {
       try {
         const resp = await fetch(meta.url);
-        if (!resp.ok) continue;
+        if (!resp.ok) {
+          continue;
+        }
         const arr = await resp.arrayBuffer();
         const buffer = await this.ctx.decodeAudioData(arr);
         const gain = this.ctx.createGain();
         gain.connect(this.ctx.destination);
         this.tracks.push({ meta, buffer, gain, activeSource: null });
-      } catch {}
+      } catch {
+        /* skip undecodable optional audio track */
+      }
     }
 
     if (mix) {
@@ -120,7 +124,9 @@ export class AudioPlaybackEngine {
         t.meta.start_us,
         t.buffer.duration,
       );
-      if (!sched.play) continue;
+      if (!sched.play) {
+        continue;
+      }
       const src = this.ctx.createBufferSource();
       src.buffer = t.buffer;
       src.connect(t.gain);
@@ -135,7 +141,9 @@ export class AudioPlaybackEngine {
   }
 
   getCurrentTimeUs(): number | null {
-    if (!this.playing || !this.ctx) return null;
+    if (!this.playing || !this.ctx) {
+      return null;
+    }
     const elapsedSec = Math.max(
       0,
       this.ctx.currentTime - this.anchorCtxTimeSec,
@@ -148,7 +156,9 @@ export class AudioPlaybackEngine {
       if (t.activeSource) {
         try {
           t.activeSource.stop();
-        } catch {}
+        } catch {
+          /* already stopped */
+        }
         t.activeSource.disconnect();
         t.activeSource = null;
       }

@@ -1,43 +1,14 @@
-import {
-  For,
-  Show,
-  createEffect,
-  createMemo,
-  createSignal,
-  onCleanup,
-  onMount,
-} from "solid-js";
-import {
-  type AppSettings,
-  type CaptureSourcesSnapshot,
-  type CompletedRecording,
-  type DisplayInfo,
-  type EncoderProfileSummary,
-  type FirstRunGuidance,
-  PREVIEW_FALLBACK_SOURCES,
-  type PreflightReport,
-  type RecordingStatusPayload,
-  type RectPx,
-  type SettingsResponse,
-  type StartTargetRequest,
-  type UpdateCheckResult,
-  type WindowInfo,
-  invokeCommand,
-  isTauriRuntime,
-  listenEvent,
-} from "../ipc";
-import {
-  buildFpsOptions,
-  formatBytes,
-  formatElapsedMs,
-  formatHz,
-  keyboardEventToHotkey,
-  nextCountdown,
-  rateToHz,
-} from "../recordingModel";
+import { Show, createEffect, onCleanup, onMount } from "solid-js";
+import type { JSX } from "solid-js";
+import { invokeCommand } from "../ipc";
+import { formatBytes, keyboardEventToHotkey } from "../recordingModel";
 import { formatLosslessZoom } from "../zoom";
 import { RecordingPill } from "./RecordingPill";
 import { RegionOverlay } from "./RegionOverlay";
+import { CaptureNotices } from "./capture/CaptureNotices";
+import { CapturePopovers, handleRovingFocus } from "./capture/CapturePopovers";
+import { createCaptureSession } from "./capture/createCaptureSession";
+import type { ActivePopover } from "./capture/createCaptureSession";
 import {
   DisplayIcon,
   MicIcon,
@@ -47,566 +18,286 @@ import {
   WindowIcon,
 } from "./icons/Icons";
 
-type TargetKind = "display" | "window" | "region";
-type ActivePopover = "none" | "display" | "window" | "fps";
+function ChevronDownIcon() {
+  return (
+    <svg
+      class="bar-chevron"
+      width="10"
+      height="10"
+      viewBox="0 0 10 10"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2.5 3.75L5 6.25L7.5 3.75" />
+    </svg>
+  );
+}
+
+function SettingsGearIcon() {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3.5 6h5.5M13 6h3.5" />
+      <circle cx="11" cy="6" r="2" />
+      <path d="M3.5 10h2.5M10 10h6.5" />
+      <circle cx="8" cy="10" r="2" />
+      <path d="M3.5 14h7.5M15 14h1.5" />
+      <circle cx="13" cy="14" r="2" />
+    </svg>
+  );
+}
+
+interface AudioSplitControlProps {
+  enabled: boolean;
+  expanded: boolean;
+  attention: boolean;
+  toggleLabel: string;
+  toggleTitle: string;
+  pickerLabel: string;
+  pickerTitle: string;
+  icon: JSX.Element;
+  setPickerRef: (el: HTMLButtonElement) => void;
+  onToggle: () => void;
+  onOpenPicker: () => void;
+}
+
+function AudioSplitControl(props: AudioSplitControlProps) {
+  return (
+    <div class="bar-split">
+      <button
+        type="button"
+        class={
+          !props.enabled
+            ? "bar-btn bar-split__main bar-btn--muted"
+            : "bar-btn bar-split__main"
+        }
+        aria-label={props.toggleLabel}
+        aria-pressed={props.enabled}
+        title={props.toggleTitle}
+        onClick={() => props.onToggle()}
+      >
+        {props.icon}
+      </button>
+      <button
+        ref={props.setPickerRef}
+        type="button"
+        class="bar-btn bar-split__chevron"
+        aria-label={props.pickerLabel}
+        aria-haspopup="listbox"
+        aria-expanded={props.expanded}
+        title={props.pickerTitle}
+        onClick={() => props.onOpenPicker()}
+      >
+        <Show when={props.attention}>
+          <span class="bar-split__warn-dot" aria-hidden="true" />
+        </Show>
+        <ChevronDownIcon />
+      </button>
+    </div>
+  );
+}
 
 export function CaptureBar() {
-  const tauri = isTauriRuntime();
+  const session = createCaptureSession();
 
-  const [sources, setSources] = createSignal<CaptureSourcesSnapshot>(
-    PREVIEW_FALLBACK_SOURCES,
-  );
-  const [targetKind, setTargetKind] = createSignal<TargetKind>("display");
-  const [selectedDisplayId, setSelectedDisplayId] = createSignal<string>(
-    PREVIEW_FALLBACK_SOURCES.displays[0].id,
-  );
-  const [selectedWindowHwnd, setSelectedWindowHwnd] = createSignal<
-    number | null
-  >(PREVIEW_FALLBACK_SOURCES.windows[0]?.hwnd ?? null);
-  const [selectedRegion, setSelectedRegion] = createSignal<RectPx | null>(null);
-
-  const [micEnabled, setMicEnabled] = createSignal(true);
-  const [systemEnabled, setSystemEnabled] = createSignal(true);
-  const [fpsCap, setFpsCap] = createSignal<number | null>(null);
-
-  const [settings, setSettings] = createSignal<AppSettings>({
-    global_hotkey: "Ctrl+Shift+R",
-    countdown_seconds: 0,
-    recordings_dir: "",
-    show_debug_stats: false,
-    first_run_completed: !tauri,
-  });
-  const [firstRunGuidance, setFirstRunGuidance] =
-    createSignal<FirstRunGuidance | null>(null);
-  const [updateNotice, setUpdateNotice] = createSignal<string | null>(null);
-  const [hotkeyError, setHotkeyError] = createSignal<string | null>(null);
-  const [editingHotkey, setEditingHotkey] = createSignal(false);
-
-  const [encoderProfile, setEncoderProfile] =
-    createSignal<EncoderProfileSummary | null>(null);
-  const [preflight, setPreflight] = createSignal<PreflightReport | null>(null);
-  const [activePopover, setActivePopover] = createSignal<ActivePopover>("none");
-  const [countdownRemaining, setCountdownRemaining] = createSignal<
-    number | null
-  >(null);
-  const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
-  const [lastCompleted, setLastCompleted] =
-    createSignal<CompletedRecording | null>(null);
-  const [starting, setStarting] = createSignal(false);
-
-  const [previewOverlayOpen, setPreviewOverlayOpen] = createSignal(false);
-  const [previewRecording, setPreviewRecording] =
-    createSignal<RecordingStatusPayload | null>(null);
-  let previewTimerId: ReturnType<typeof setInterval> | undefined;
-  let countdownTimerId: ReturnType<typeof setInterval> | undefined;
+  let lastWindowHeight = 0;
+  let shellRef: HTMLElement | undefined;
   let displayBtnRef: HTMLButtonElement | undefined;
   let windowBtnRef: HTMLButtonElement | undefined;
   let regionBtnRef: HTMLButtonElement | undefined;
+  let micPickerBtnRef: HTMLButtonElement | undefined;
+  let speakerPickerBtnRef: HTMLButtonElement | undefined;
   let fpsBtnRef: HTMLButtonElement | undefined;
+  let settingsBtnRef: HTMLButtonElement | undefined;
   let recordBtnRef: HTMLButtonElement | undefined;
   let popoverRef: HTMLElement | undefined;
 
+  const popoverTriggers: Record<
+    Exclude<ActivePopover, "none">,
+    () => HTMLButtonElement | undefined
+  > = {
+    display: () => displayBtnRef,
+    window: () => windowBtnRef,
+    mic: () => micPickerBtnRef,
+    speaker: () => speakerPickerBtnRef,
+    fps: () => fpsBtnRef,
+    settings: () => settingsBtnRef,
+  };
+
   const closePopover = (restoreFocus: boolean) => {
-    const prev = activePopover();
-    if (prev === "none") return;
-    setActivePopover("none");
-    if (!restoreFocus) return;
-    const trigger =
-      prev === "display"
-        ? displayBtnRef
-        : prev === "window"
-          ? windowBtnRef
-          : fpsBtnRef;
-    queueMicrotask(() => trigger?.focus());
+    const prev = session.activePopover();
+    if (prev === "none") {
+      return;
+    }
+    session.setEditingHotkey("none");
+    session.setActivePopover("none");
+    if (restoreFocus) {
+      const trigger = popoverTriggers[prev]();
+      queueMicrotask(() => trigger?.focus());
+    }
   };
 
   const onPopoverKeyDown = (ev: KeyboardEvent) => {
-    if (
-      ev.key !== "ArrowDown" &&
-      ev.key !== "ArrowUp" &&
-      ev.key !== "Home" &&
-      ev.key !== "End"
-    ) {
-      return;
-    }
-    const items = Array.from(
-      popoverRef?.querySelectorAll<HTMLButtonElement>(
-        ".popover-item:not(:disabled)",
-      ) ?? [],
-    );
-    if (items.length === 0) return;
-    ev.preventDefault();
-    const idx = items.indexOf(document.activeElement as HTMLButtonElement);
-    if (ev.key === "Home") {
-      items[0].focus();
-    } else if (ev.key === "End") {
-      items[items.length - 1].focus();
-    } else if (ev.key === "ArrowDown") {
-      items[(idx + 1 + items.length) % items.length].focus();
-    } else {
-      items[(idx - 1 + items.length) % items.length].focus();
-    }
-  };
-
-  const selectedDisplay = createMemo<DisplayInfo | undefined>(() => {
-    const list = sources().displays;
-    return list.find((d) => d.id === selectedDisplayId()) ?? list[0];
-  });
-
-  const selectedWindow = createMemo<WindowInfo | undefined>(() => {
-    const hwnd = selectedWindowHwnd();
-    const list = sources().windows;
-    return list.find((w) => w.hwnd === hwnd) ?? list[0];
-  });
-
-  const nativeHz = createMemo<number>(() => {
-    const d = selectedDisplay();
-    return d ? rateToHz(d.refresh_hz) : 60;
-  });
-
-  const fpsOptions = createMemo(() => buildFpsOptions(selectedDisplay()));
-
-  const activeDimensions = createMemo<{ width: number; height: number }>(() => {
-    const kind = targetKind();
-    if (kind === "window") {
-      const w = selectedWindow();
-      if (w) return { width: w.bounds_px.width, height: w.bounds_px.height };
-    } else if (kind === "region") {
-      const r = selectedRegion();
-      if (r) return { width: r.width, height: r.height };
-    }
-    const d = selectedDisplay();
-    return d
-      ? { width: d.bounds_px.width, height: d.bounds_px.height }
-      : { width: 1920, height: 1080 };
-  });
-
-  const currentTargetRequest = createMemo<StartTargetRequest | null>(() => {
-    const kind = targetKind();
-    if (kind === "display") {
-      const d = selectedDisplay();
-      return d ? { kind: "display", display_id: d.id } : null;
-    }
-    if (kind === "window") {
-      const w = selectedWindow();
-      return w ? { kind: "window", hwnd: w.hwnd } : null;
-    }
-    const r = selectedRegion();
-    return r ? { kind: "region", rect_px: r } : null;
-  });
-
-  const refreshSources = async () => {
-    if (!tauri) return;
-    try {
-      const snap = await invokeCommand<CaptureSourcesSnapshot>(
-        "list_capture_sources",
-      );
-      setSources(snap);
-      if (
-        snap.displays.length > 0 &&
-        !snap.displays.some((d) => d.id === selectedDisplayId())
-      ) {
-        setSelectedDisplayId(snap.displays[0].id);
-      }
-      if (
-        snap.windows.length > 0 &&
-        !snap.windows.some((w) => w.hwnd === selectedWindowHwnd())
-      ) {
-        setSelectedWindowHwnd(snap.windows[0].hwnd);
-      }
-    } catch (err) {
-      setErrorMsg(String(err));
-    }
-  };
-
-  const refreshPreflight = async () => {
-    if (!tauri) return;
-    const target = currentTargetRequest();
-    if (!target) {
-      setPreflight(null);
-      return;
-    }
-    try {
-      const report = await invokeCommand<PreflightReport>("check_preflight", {
-        req: {
-          target,
-          fps_cap: fpsCap(),
-          record_mic: micEnabled(),
-          record_system: systemEnabled(),
-          quality_mode: "standard",
-        },
-      });
-      setPreflight(report);
-    } catch {}
-  };
-
-  const cancelCountdown = () => {
-    if (countdownTimerId !== undefined) {
-      clearInterval(countdownTimerId);
-      countdownTimerId = undefined;
-    }
-    setCountdownRemaining(null);
-  };
-
-  const executeStartRecording = async () => {
-    const target = currentTargetRequest();
-    if (!target) {
-      if (targetKind() === "region") {
-        void launchRegionOverlay();
-      }
-      return;
-    }
-    setErrorMsg(null);
-    setActivePopover("none");
-
-    if (!tauri) {
-      const targetFps = fpsCap() ?? nativeHz();
-      setPreviewRecording({
-        phase: "recording",
-        elapsed_ms: 0,
-        segment_count: 1,
-        diagnostics: {
-          delivered_fps: targetFps,
-          target_fps: targetFps,
-          encode_latency_ms: 1.6,
-          avg_encode_latency_ms: 1.6,
-          p95_encode_latency_ms: 2.3,
-          max_encode_latency_ms: 2.8,
-          frames_received: 0,
-          frames_encoded: 0,
-          capture_dropped_frames: 0,
-          encoder_dropped_frames: 0,
-          total_dropped_frames: 0,
-          fragments_flushed: 0,
-          bytes_written: 0,
-          backend: "hevc_nvenc",
-          zero_copy_d3d11: true,
-        },
-      });
-      previewTimerId = setInterval(() => {
-        setPreviewRecording((curr) => {
-          if (!curr || curr.phase !== "recording") return curr;
-          const elapsed_ms = curr.elapsed_ms + 250;
-          const prev = curr.diagnostics;
-          const stepFrames = Math.max(1, Math.round(targetFps * 0.25));
-          const encoded = (prev?.frames_encoded ?? 0) + stepFrames;
-          return {
-            ...curr,
-            elapsed_ms,
-            diagnostics: prev
-              ? {
-                  ...prev,
-                  frames_received: encoded,
-                  frames_encoded: encoded,
-                  fragments_flushed: Math.floor(elapsed_ms / 500),
-                }
-              : prev,
-          };
-        });
-      }, 250);
-      return;
-    }
-
-    setStarting(true);
-    try {
-      await invokeCommand("start_recording", {
-        req: {
-          target,
-          fps_cap: fpsCap(),
-          record_mic: micEnabled(),
-          record_system: systemEnabled(),
-          quality_mode: "standard",
-        },
-      });
-      setLastCompleted(null);
-    } catch (err) {
-      setErrorMsg(String(err));
-    } finally {
-      setStarting(false);
-    }
-  };
-
-  const triggerRecord = () => {
-    if (starting() || preflight()?.can_start === false) return;
-    if (countdownRemaining() !== null) {
-      cancelCountdown();
-      return;
-    }
-    if (targetKind() === "region" && !selectedRegion()) {
-      void launchRegionOverlay();
-      return;
-    }
-
-    const secs = settings().countdown_seconds;
-    if (secs <= 0) {
-      void executeStartRecording();
-      return;
-    }
-
-    setActivePopover("none");
-    setCountdownRemaining(secs);
-    countdownTimerId = setInterval(() => {
-      const next = (countdownRemaining() ?? 1) - 1;
-      if (next <= 0) {
-        cancelCountdown();
-        void executeStartRecording();
-      } else {
-        setCountdownRemaining(next);
-      }
-    }, 1000);
-  };
-
-  const launchRegionOverlay = async () => {
-    setTargetKind("region");
-    setActivePopover("none");
-    if (!tauri) {
-      setPreviewOverlayOpen(true);
-      return;
-    }
-    try {
-      await invokeCommand("open_region_overlay", {
-        displayId: selectedDisplay()?.id ?? null,
-      });
-    } catch (err) {
-      setErrorMsg(String(err));
-    }
-  };
-
-  const saveSettings = async (next: AppSettings) => {
-    setSettings(next);
-    if (!tauri) return;
-    try {
-      const resp = await invokeCommand<SettingsResponse>("update_settings", {
-        next,
-      });
-      setSettings(resp.settings);
-      setHotkeyError(resp.hotkey_error ?? null);
-    } catch (err) {
-      setHotkeyError(String(err));
-    }
-  };
-
-  const cycleCountdown = () => {
-    const curr = settings();
-    void saveSettings({
-      ...curr,
-      countdown_seconds: nextCountdown(curr.countdown_seconds),
-    });
-  };
-
-  const openRecordingFolder = async (folder: string) => {
-    if (!tauri) return;
-    await invokeCommand("reveal_recording_folder", { path: folder }).catch(
-      (err) => setErrorMsg(String(err)),
+    handleRovingFocus(
+      ev,
+      popoverRef,
+      ".popover-item:not(:disabled)",
+      "vertical",
     );
   };
 
-  const openDebugViewer = async (folder?: string) => {
-    if (!tauri) {
-      window.open("/?view=debug-viewer", "_blank", "noopener");
-      return;
+  const onSegmentGroupKeyDown = (ev: KeyboardEvent) => {
+    const group = ev.currentTarget;
+    if (group instanceof HTMLElement) {
+      handleRovingFocus(ev, group, "button:not(:disabled)", "horizontal");
     }
-    await invokeCommand("open_telemetry_debug_viewer", {
-      folder: folder ?? null,
-    }).catch((err) => setErrorMsg(String(err)));
   };
 
-  const openEditor = async (folder?: string) => {
-    if (!tauri) {
-      window.open("/?view=editor", "_blank", "noopener");
+  const syncCaptureWindowHeight = () => {
+    if (!session.tauri || !shellRef) {
       return;
     }
-    await invokeCommand("open_editor_window", {
-      recordingFolder: folder ?? null,
-    }).catch((err) => setErrorMsg(String(err)));
+    const measured = Math.ceil(shellRef.getBoundingClientRect().height) + 4;
+    if (measured < 64 || Math.abs(measured - lastWindowHeight) < 2) {
+      return;
+    }
+    lastWindowHeight = measured;
+    void invokeCommand("resize_capture_window", { height: measured }).catch(
+      () => {
+        /* ignore resize race during close */
+      },
+    );
   };
 
   createEffect(() => {
-    if (activePopover() === "none") return;
+    if (session.activePopover() === "none") {
+      return;
+    }
     queueMicrotask(() => {
       const target =
         popoverRef?.querySelector<HTMLButtonElement>(
           '.popover-item[aria-pressed="true"]',
-        ) ?? popoverRef?.querySelector<HTMLButtonElement>(".popover-item");
+        ) ??
+        popoverRef?.querySelector<HTMLButtonElement>(".popover-item") ??
+        popoverRef?.querySelector<HTMLButtonElement>(
+          'button[aria-pressed="true"]:not(:disabled)',
+        ) ??
+        popoverRef?.querySelector<HTMLButtonElement>("button:not(:disabled)");
       target?.focus();
     });
   });
 
   createEffect(() => {
-    void targetKind();
-    void selectedDisplayId();
-    void selectedWindowHwnd();
-    void selectedRegion();
-    void fpsCap();
-    void micEnabled();
-    void systemEnabled();
-    void encoderProfile();
-    void refreshPreflight();
+    void session.activePopover();
+    void session.preflight();
+    void session.errorMsg();
+    void session.hotkeyError();
+    void session.updateNotice();
+    void session.firstRunGuidance();
+    void session.settings().first_run_completed;
+    void session.lastCompleted();
+    requestAnimationFrame(() => syncCaptureWindowHeight());
   });
 
   onMount(() => {
-    if (tauri) {
-      void refreshSources();
-      void invokeCommand<SettingsResponse>("get_settings")
-        .then((res) => {
-          setSettings(res.settings);
-          setHotkeyError(res.hotkey_error ?? null);
-        })
-        .catch(() => {});
-      void invokeCommand<EncoderProfileSummary>("get_encoder_profile")
-        .then((p) => setEncoderProfile(p))
-        .catch(() => {});
-      void invokeCommand<FirstRunGuidance>("get_first_run_guidance")
-        .then((g) => setFirstRunGuidance(g))
-        .catch(() => {});
-
-      const unlisteners: Array<() => void> = [];
-      void listenEvent<RectPx | null>("recorder://region-selected", (rect) => {
-        if (rect) {
-          setSelectedRegion(rect);
-          setTargetKind("region");
-        }
-      }).then((fn) => unlisteners.push(fn));
-
-      void listenEvent<CompletedRecording>(
-        "recorder://recording-completed",
-        (completed) => {
-          setLastCompleted(completed);
-          void refreshPreflight();
-        },
-      ).then((fn) => unlisteners.push(fn));
-
-      void listenEvent("recorder://encoder-profile-ready", () => {
-        void invokeCommand<EncoderProfileSummary>("get_encoder_profile")
-          .then((p) => setEncoderProfile(p))
-          .catch(() => {});
-      }).then((fn) => unlisteners.push(fn));
-
-      void listenEvent<boolean>("recorder://debug-stats-changed", (visible) => {
-        setSettings((curr) => ({
-          ...curr,
-          show_debug_stats: Boolean(visible),
-        }));
-      }).then((fn) => unlisteners.push(fn));
-
-      void listenEvent("recorder://toggle-debug-stats", () => {
-        const next = !settings().show_debug_stats;
-        void invokeCommand<boolean>("set_debug_stats_overlay", {
-          visible: next,
-        })
-          .then((v) =>
-            setSettings((curr) => ({ ...curr, show_debug_stats: Boolean(v) })),
-          )
-          .catch(() => {});
-      }).then((fn) => unlisteners.push(fn));
-
-      void listenEvent("recorder://hotkey-toggle", async () => {
-        const st = await invokeCommand<RecordingStatusPayload>(
-          "get_recording_status",
-        ).catch(() => null);
-        if (!st || st.phase === "idle") {
-          triggerRecord();
-        } else {
-          await invokeCommand("stop_recording").catch(() => {});
-        }
-      }).then((fn) => unlisteners.push(fn));
-
-      void listenEvent("recorder://check-updates", async () => {
-        try {
-          const res =
-            await invokeCommand<UpdateCheckResult>("check_for_updates");
-          setUpdateNotice(res.message);
-        } catch (err) {
-          setErrorMsg(String(err));
-        }
-      }).then((fn) => unlisteners.push(fn));
-
-      onCleanup(() => {
-        for (const unlisten of unlisteners) unlisten();
-      });
+    if (session.tauri) {
+      if (shellRef && typeof ResizeObserver !== "undefined") {
+        const ro = new ResizeObserver(() => syncCaptureWindowHeight());
+        ro.observe(shellRef);
+        onCleanup(() => ro.disconnect());
+      }
+      requestAnimationFrame(() => syncCaptureWindowHeight());
     }
 
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (editingHotkey()) {
+      const slot = session.editingHotkey();
+      if (slot !== "none") {
         ev.preventDefault();
         if (ev.key === "Escape") {
-          setEditingHotkey(false);
+          session.setEditingHotkey("none");
           return;
         }
         const parsed = keyboardEventToHotkey(ev);
         if (parsed) {
-          setEditingHotkey(false);
-          void saveSettings({ ...settings(), global_hotkey: parsed });
+          session.setEditingHotkey("none");
+          if (slot === "record") {
+            void session.saveSettings({ global_hotkey: parsed });
+          } else {
+            void session.saveSettings({ pause_hotkey: parsed });
+          }
         }
         return;
       }
       if (ev.key === "Escape") {
-        if (countdownRemaining() !== null) {
-          cancelCountdown();
-        } else if (activePopover() !== "none") {
+        if (session.countdownRemaining() !== null) {
+          session.cancelCountdown();
+        } else if (session.activePopover() !== "none") {
           closePopover(true);
         }
       }
     };
+
+    const onDocPointerDown = (ev: PointerEvent) => {
+      if (session.activePopover() === "none") {
+        return;
+      }
+      const target = ev.target;
+      if (!(target instanceof Node) || popoverRef?.contains(target)) {
+        return;
+      }
+      if (
+        target instanceof Element &&
+        target.closest("button[aria-expanded]")
+      ) {
+        return;
+      }
+      closePopover(false);
+    };
+
     window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onDocPointerDown);
     onCleanup(() => {
       window.removeEventListener("keydown", onKeyDown);
-      cancelCountdown();
-      if (previewTimerId !== undefined) clearInterval(previewTimerId);
+      document.removeEventListener("pointerdown", onDocPointerDown);
     });
   });
 
-  const throughputWarning = createMemo(
-    () => preflight()?.throughput && !preflight()?.throughput?.sustainable,
-  );
-
-  const displayedFpsLabel = createMemo(() => {
-    const cap = fpsCap();
-    return cap !== null ? formatHz(cap) : formatHz(nativeHz());
-  });
-
   return (
-    <main class="shell">
+    <main ref={shellRef} class="shell">
       <h1 class="sr-only">Acuta Capture Bar</h1>
-      <Show when={previewOverlayOpen()}>
+      <Show when={session.previewOverlayOpen()}>
         <RegionOverlay
-          displayBounds={selectedDisplay()?.bounds_px}
-          dpiScale={selectedDisplay()?.dpi_scale}
+          displayBounds={session.selectedDisplay()?.bounds_px}
+          dpiScale={session.selectedDisplay()?.dpi_scale}
+          initialRect={session.selectedRegion()}
           onComplete={(rect) => {
-            setPreviewOverlayOpen(false);
-            if (rect) setSelectedRegion(rect);
+            session.completePreviewRegion(rect);
             queueMicrotask(() => regionBtnRef?.focus());
           }}
         />
       </Show>
 
       <Show
-        when={!previewRecording()}
+        when={!session.previewRecording()}
         fallback={
           <RecordingPill
-            previewStatus={previewRecording() ?? undefined}
-            initialShowStats={settings().show_debug_stats}
-            onPreviewTogglePause={() =>
-              setPreviewRecording((curr) =>
-                curr
-                  ? {
-                      ...curr,
-                      phase: curr.phase === "paused" ? "recording" : "paused",
-                      segment_count:
-                        curr.phase === "paused"
-                          ? curr.segment_count + 1
-                          : curr.segment_count,
-                    }
-                  : curr,
-              )
-            }
-            onPreviewStop={() => {
-              if (previewTimerId !== undefined) {
-                clearInterval(previewTimerId);
-                previewTimerId = undefined;
-              }
-              setPreviewRecording(null);
-            }}
+            previewStatus={session.previewRecording() ?? undefined}
+            initialShowStats={session.settings().show_debug_stats}
+            onPreviewTogglePause={session.togglePreviewPause}
+            onPreviewStop={session.stopPreviewRecording}
           />
         }
       >
@@ -616,24 +307,27 @@ export function CaptureBar() {
             aria-label="Capture bar"
             data-tauri-drag-region
           >
-            <fieldset class="capture-bar__group" aria-label="Capture source">
+            <fieldset
+              class="capture-bar__group"
+              aria-label="Capture source"
+              onKeyDown={onSegmentGroupKeyDown}
+            >
               <button
                 ref={displayBtnRef}
                 type="button"
                 class="bar-btn"
                 aria-label="Capture display"
                 aria-haspopup="listbox"
-                aria-pressed={targetKind() === "display"}
-                aria-expanded={activePopover() === "display"}
+                aria-pressed={session.targetKind() === "display"}
+                aria-expanded={session.activePopover() === "display"}
+                tabIndex={session.targetKind() === "display" ? 0 : -1}
                 onClick={() => {
-                  setTargetKind("display");
-                  void refreshSources();
-                  setActivePopover((p) =>
-                    p === "display" ? "none" : "display",
-                  );
+                  session.setTargetKind("display");
+                  void session.refreshSources();
+                  session.togglePopover("display");
                 }}
               >
-                <DisplayIcon active={targetKind() === "display"} />
+                <DisplayIcon active={session.targetKind() === "display"} />
                 <span>Display</span>
               </button>
 
@@ -643,15 +337,16 @@ export function CaptureBar() {
                 class="bar-btn"
                 aria-label="Capture window"
                 aria-haspopup="listbox"
-                aria-pressed={targetKind() === "window"}
-                aria-expanded={activePopover() === "window"}
+                aria-pressed={session.targetKind() === "window"}
+                aria-expanded={session.activePopover() === "window"}
+                tabIndex={session.targetKind() === "window" ? 0 : -1}
                 onClick={() => {
-                  setTargetKind("window");
-                  void refreshSources();
-                  setActivePopover((p) => (p === "window" ? "none" : "window"));
+                  session.setTargetKind("window");
+                  void session.refreshSources();
+                  session.togglePopover("window");
                 }}
               >
-                <WindowIcon active={targetKind() === "window"} />
+                <WindowIcon active={session.targetKind() === "window"} />
                 <span>Window</span>
               </button>
 
@@ -660,13 +355,21 @@ export function CaptureBar() {
                 type="button"
                 class="bar-btn"
                 aria-label="Capture region"
-                aria-pressed={targetKind() === "region"}
-                onClick={() => void launchRegionOverlay()}
+                aria-pressed={session.targetKind() === "region"}
+                tabIndex={session.targetKind() === "region" ? 0 : -1}
+                onClick={() => void session.launchRegionOverlay()}
               >
-                <RegionIcon active={targetKind() === "region"} />
-                <span>
-                  {selectedRegion() && targetKind() === "region"
-                    ? `${selectedRegion()?.width}×${selectedRegion()?.height}`
+                <RegionIcon active={session.targetKind() === "region"} />
+                <span
+                  class={
+                    session.selectedRegion() &&
+                    session.targetKind() === "region"
+                      ? "tabular-nums"
+                      : undefined
+                  }
+                >
+                  {session.selectedRegion() && session.targetKind() === "region"
+                    ? `${session.selectedRegion()?.width}×${session.selectedRegion()?.height}`
                     : "Region"}
                 </span>
               </button>
@@ -675,29 +378,57 @@ export function CaptureBar() {
             <span class="capture-bar__divider" aria-hidden="true" />
 
             <fieldset class="capture-bar__group" aria-label="Audio sources">
-              <button
-                type="button"
-                class={!micEnabled() ? "bar-btn bar-btn--muted" : "bar-btn"}
-                aria-label={
-                  micEnabled() ? "Mute microphone" : "Enable microphone"
+              <AudioSplitControl
+                enabled={session.micEnabled()}
+                expanded={session.activePopover() === "mic"}
+                attention={session.micAttention()}
+                toggleLabel={
+                  session.micEnabled() ? "Mute microphone" : "Enable microphone"
                 }
-                aria-pressed={micEnabled()}
-                onClick={() => setMicEnabled((v) => !v)}
-              >
-                <MicIcon muted={!micEnabled()} />
-              </button>
+                toggleTitle={`Microphone: ${session.activeMicLabel()}`}
+                pickerLabel="Select microphone"
+                pickerTitle={
+                  session.micAttention()
+                    ? "Microphone unavailable or disconnected — choose a device"
+                    : "Choose microphone device"
+                }
+                icon={<MicIcon muted={!session.micEnabled()} />}
+                setPickerRef={(el) => {
+                  micPickerBtnRef = el;
+                }}
+                onToggle={() => session.setMicEnabled((v) => !v)}
+                onOpenPicker={() => {
+                  void session.refreshSources();
+                  session.togglePopover("mic");
+                }}
+              />
 
-              <button
-                type="button"
-                class={!systemEnabled() ? "bar-btn bar-btn--muted" : "bar-btn"}
-                aria-label={
-                  systemEnabled() ? "Mute system audio" : "Enable system audio"
+              <AudioSplitControl
+                enabled={session.systemEnabled()}
+                expanded={session.activePopover() === "speaker"}
+                attention={session.systemAttention()}
+                toggleLabel={
+                  session.systemEnabled()
+                    ? "Mute system audio"
+                    : "Enable system audio"
                 }
-                aria-pressed={systemEnabled()}
-                onClick={() => setSystemEnabled((v) => !v)}
-              >
-                <SpeakerIcon muted={!systemEnabled()} />
-              </button>
+                toggleTitle={`System audio: ${session.activeSystemLabel()}`}
+                pickerLabel="Select speaker"
+                pickerTitle={
+                  session.systemAttention()
+                    ? "System audio unavailable or disconnected — choose a device"
+                    : "Choose system audio device"
+                }
+                icon={<SpeakerIcon muted={!session.systemEnabled()} />}
+                setPickerRef={(el) => {
+                  speakerPickerBtnRef = el;
+                }}
+                onToggle={() => session.setSystemEnabled((v) => !v)}
+                onOpenPicker={() => {
+                  void session.refreshSources();
+                  session.togglePopover("speaker");
+                }}
+              />
             </fieldset>
 
             <span class="capture-bar__divider" aria-hidden="true" />
@@ -706,44 +437,20 @@ export function CaptureBar() {
               ref={fpsBtnRef}
               type="button"
               class={
-                throughputWarning()
+                session.throughputWarning()
                   ? "bar-chip bar-chip--warn tabular-nums"
                   : "bar-chip tabular-nums"
               }
               aria-label="Frame rate cap"
               aria-haspopup="listbox"
-              aria-expanded={activePopover() === "fps"}
-              onClick={() =>
-                setActivePopover((p) => (p === "fps" ? "none" : "fps"))
-              }
+              aria-expanded={session.activePopover() === "fps"}
+              onClick={() => session.togglePopover("fps")}
             >
-              <span>{displayedFpsLabel()}</span>
-              <Show when={throughputWarning()}>
+              <span>{session.displayedFpsLabel()}</span>
+              <Show when={session.throughputWarning()}>
                 <span class="bar-chip__warn-dot" aria-hidden="true" />
               </Show>
-            </button>
-
-            <button
-              type="button"
-              class="bar-chip tabular-nums"
-              aria-label={`Countdown timer ${settings().countdown_seconds} seconds`}
-              title="Toggle pre-record countdown (0s / 3s / 5s)"
-              onClick={cycleCountdown}
-            >
-              {settings().countdown_seconds === 0
-                ? "0s"
-                : `${settings().countdown_seconds}s`}
-            </button>
-
-            <button
-              type="button"
-              class={editingHotkey() ? "bar-chip bar-chip--active" : "bar-chip"}
-              aria-label="Configure global hotkey"
-              aria-pressed={editingHotkey()}
-              title="Click and press shortcut (e.g. Ctrl+Shift+R)"
-              onClick={() => setEditingHotkey((e) => !e)}
-            >
-              {editingHotkey() ? "Press keys…" : settings().global_hotkey}
+              <ChevronDownIcon />
             </button>
 
             <button
@@ -751,326 +458,186 @@ export function CaptureBar() {
               type="button"
               class="bar-btn bar-btn--record"
               aria-label={
-                countdownRemaining() !== null
+                session.countdownRemaining() !== null
                   ? "Cancel countdown"
                   : "Start recording"
               }
-              disabled={starting() || preflight()?.can_start === false}
-              onClick={triggerRecord}
+              disabled={
+                session.starting() || session.preflight()?.can_start === false
+              }
+              onClick={session.triggerRecord}
             >
-              <RecordIcon active={countdownRemaining() !== null} />
+              <RecordIcon active={session.countdownRemaining() !== null} />
               <span class="tabular-nums">
-                {countdownRemaining() !== null
-                  ? `In ${countdownRemaining()}s`
+                {session.countdownRemaining() !== null
+                  ? `In ${session.countdownRemaining()}s`
                   : "Record"}
               </span>
             </button>
-          </section>
 
-          <Show when={activePopover() === "display"}>
-            <section
-              ref={popoverRef}
-              class="bar-popover glass-surface"
-              aria-label="Select display"
-              onKeyDown={onPopoverKeyDown}
-            >
-              <For each={sources().displays}>
-                {(d) => (
-                  <button
-                    type="button"
-                    aria-pressed={selectedDisplay()?.id === d.id}
-                    class="popover-item"
-                    onClick={() => {
-                      setSelectedDisplayId(d.id);
-                      setFpsCap(null);
-                      closePopover(true);
-                    }}
-                  >
-                    <span class="popover-item__title">
-                      {d.friendly_name}
-                      {d.hdr_active ? " · HDR" : ""}
-                    </span>
-                    <span class="popover-item__meta tabular-nums">
-                      {d.bounds_px.width}&times;{d.bounds_px.height} &middot;{" "}
-                      {formatHz(rateToHz(d.refresh_hz))}
-                    </span>
-                  </button>
-                )}
-              </For>
-            </section>
-          </Show>
+            <span class="capture-bar__divider" aria-hidden="true" />
 
-          <Show when={activePopover() === "window"}>
-            <section
-              ref={popoverRef}
-              class="bar-popover glass-surface"
-              aria-label="Select window"
-              onKeyDown={onPopoverKeyDown}
-            >
-              <Show
-                when={sources().windows.length > 0}
-                fallback={
-                  <p class="popover-empty">
-                    No capturable top-level windows found.
-                  </p>
-                }
+            <fieldset class="capture-bar__group" aria-label="Window controls">
+              <button
+                ref={settingsBtnRef}
+                type="button"
+                class="bar-btn bar-btn--window"
+                aria-label="Capture settings"
+                aria-haspopup="dialog"
+                aria-expanded={session.activePopover() === "settings"}
+                aria-pressed={session.activePopover() === "settings"}
+                title="Capture settings"
+                onClick={() => session.togglePopover("settings")}
               >
-                <For each={sources().windows}>
-                  {(w) => (
-                    <button
-                      type="button"
-                      aria-pressed={selectedWindow()?.hwnd === w.hwnd}
-                      class="popover-item"
-                      onClick={() => {
-                        setSelectedWindowHwnd(w.hwnd);
-                        closePopover(true);
-                      }}
-                    >
-                      <span class="popover-item__title">{w.title}</span>
-                      <span class="popover-item__meta tabular-nums">
-                        {w.process_name || "Window"} &middot;{" "}
-                        {w.bounds_px.width}&times;{w.bounds_px.height}
-                      </span>
-                    </button>
-                  )}
-                </For>
-              </Show>
-            </section>
-          </Show>
+                <SettingsGearIcon />
+              </button>
 
-          <Show when={activePopover() === "fps"}>
-            <section
-              ref={popoverRef}
-              class="bar-popover bar-popover--compact glass-surface"
-              aria-label="Select frame rate"
-              onKeyDown={onPopoverKeyDown}
-            >
               <button
                 type="button"
-                aria-pressed={fpsCap() === null}
-                class="popover-item"
-                onClick={() => {
-                  setFpsCap(null);
-                  closePopover(true);
-                }}
+                class="bar-btn bar-btn--editor"
+                aria-label="Open Editor"
+                title="Open Editor"
+                onClick={() => void session.openEditor()}
               >
-                <span class="popover-item__title">
-                  Native ({formatHz(nativeHz())})
-                </span>
-                <span class="popover-item__meta">Default</span>
+                <span>Editor</span>
               </button>
-              <For each={fpsOptions()}>
-                {(hz) => (
-                  <button
-                    type="button"
-                    aria-pressed={fpsCap() === hz}
-                    class="popover-item"
-                    onClick={() => {
-                      setFpsCap(hz);
-                      closePopover(true);
-                    }}
-                  >
-                    <span class="popover-item__title tabular-nums">
-                      {hz} Hz
-                    </span>
-                    <span class="popover-item__meta">
-                      {hz === preflight()?.throughput?.suggested_fps_cap
-                        ? "Recommended cap"
-                        : "Cap"}
-                    </span>
-                  </button>
-                )}
-              </For>
-            </section>
-          </Show>
+
+              <button
+                type="button"
+                class="bar-btn bar-btn--window"
+                aria-label="Minimize Acuta"
+                title="Minimize"
+                onClick={session.minimizeWindow}
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 14 14"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M3 7.5h8" />
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                class="bar-btn bar-btn--window bar-btn--close"
+                aria-label="Close Acuta"
+                title="Close Acuta"
+                onClick={session.quitApp}
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 14 14"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" />
+                </svg>
+              </button>
+            </fieldset>
+          </section>
+
+          <CapturePopovers
+            activePopover={session.activePopover()}
+            sources={session.sources()}
+            selectedDisplay={session.selectedDisplay()}
+            selectedWindow={session.selectedWindow()}
+            selectedMicDeviceId={session.selectedMicDeviceId()}
+            selectedSystemDeviceId={session.selectedSystemDeviceId()}
+            micDeviceDisconnected={session.micDeviceDisconnected()}
+            systemDeviceDisconnected={session.systemDeviceDisconnected()}
+            fpsCap={session.fpsCap()}
+            nativeHz={session.nativeHz()}
+            fpsOptions={session.fpsOptions()}
+            preflight={session.preflight()}
+            settings={session.settings()}
+            qualityMode={session.qualityMode()}
+            pristineDisabled={session.pristineDisabled()}
+            editingHotkey={session.editingHotkey()}
+            setPopoverRef={(el) => {
+              popoverRef = el;
+            }}
+            onPopoverKeyDown={onPopoverKeyDown}
+            onSegmentGroupKeyDown={onSegmentGroupKeyDown}
+            onRefreshSources={() => void session.refreshSources()}
+            onSelectDisplay={(id) => {
+              session.setSelectedDisplayId(id);
+              session.setFpsCap(null);
+              closePopover(true);
+            }}
+            onSelectWindow={(hwnd) => {
+              session.setSelectedWindowHwnd(hwnd);
+              closePopover(true);
+            }}
+            onSelectMicDevice={(id) => {
+              session.selectMicDevice(id);
+              closePopover(true);
+            }}
+            onSelectSystemDevice={(id) => {
+              session.selectSystemDevice(id);
+              closePopover(true);
+            }}
+            onOpenWindowsMicSettings={session.openWindowsMicSettings}
+            onSelectFpsCap={(hz) => {
+              session.setFpsCap(hz);
+              closePopover(true);
+            }}
+            onSelectCountdown={(secs) =>
+              void session.saveSettings({ countdown_seconds: secs })
+            }
+            onSelectQuality={session.setQualityMode}
+            onToggleEditingHotkey={(slot) =>
+              session.setEditingHotkey((curr) =>
+                curr === slot ? "none" : slot,
+              )
+            }
+          />
 
           <p class="shell__meta tabular-nums">
-            {activeDimensions().width} &times; {activeDimensions().height}{" "}
-            &middot;{" "}
+            {session.activeDimensions().width} &times;{" "}
+            {session.activeDimensions().height} &middot;{" "}
             {formatLosslessZoom(
-              activeDimensions().width,
-              activeDimensions().height,
+              session.activeDimensions().width,
+              session.activeDimensions().height,
               1920,
               1080,
             )}{" "}
             at 1080p
-            <Show when={preflight()?.disk}>
+            <Show when={session.preflight()?.disk}>
               {(disk) => <> &middot; {formatBytes(disk().free_bytes)} free</>}
             </Show>
           </p>
 
-          <Show
-            when={
-              (preflight()?.notices.length ?? 0) > 0 ||
-              hotkeyError() ||
-              errorMsg() ||
-              updateNotice() ||
-              (!settings().first_run_completed && firstRunGuidance()) ||
-              lastCompleted()
+          <CaptureNotices
+            firstRunCompleted={session.settings().first_run_completed}
+            firstRunGuidance={session.firstRunGuidance()}
+            updateNotice={session.updateNotice()}
+            preflight={session.preflight()}
+            hotkeyError={session.hotkeyError()}
+            errorMsg={session.errorMsg()}
+            lastCompleted={session.lastCompleted()}
+            onOpenWindowsMicSettings={session.openWindowsMicSettings}
+            onDismissFirstRun={() => {
+              session.dismissFirstRunGuidance();
+              queueMicrotask(() => recordBtnRef?.focus());
+            }}
+            onDismissUpdateNotice={() => session.setUpdateNotice(null)}
+            onApplySuggestedFpsCap={(cap) => session.setFpsCap(cap)}
+            onOpenEditor={(folder) => void session.openEditor(folder)}
+            onOpenDebugViewer={(folder) => void session.openDebugViewer(folder)}
+            onOpenRecordingFolder={(folder) =>
+              void session.openRecordingFolder(folder)
             }
-          >
-            <div class="notice-stack" aria-live="polite">
-              <Show
-                when={!settings().first_run_completed && firstRunGuidance()}
-              >
-                {(guide) => (
-                  <section
-                    class="notice-row glass-surface notice-row--info"
-                    aria-label="First-run permissions and licensing guidance"
-                  >
-                    <span>
-                      {guide().mic_device_count > 0
-                        ? `Microphone ready (${guide().mic_device_count} detected).`
-                        : "No microphone detected — check Windows Microphone privacy."}{" "}
-                      {guide().is_elevated
-                        ? "Running as Administrator (elevated apps supported)."
-                        : "Elevated apps require Run as Administrator for input capture."}{" "}
-                      Local-only &middot; {guide().license_spdx}.
-                    </span>
-                    <div class="notice-row__actions">
-                      <button
-                        type="button"
-                        class="notice-row__action"
-                        onClick={() => {
-                          if (tauri) {
-                            void invokeCommand(
-                              "open_windows_mic_settings",
-                            ).catch((err) => setErrorMsg(String(err)));
-                          }
-                        }}
-                      >
-                        Mic Settings
-                      </button>
-                      <button
-                        type="button"
-                        class="notice-row__action"
-                        onClick={() => {
-                          setSettings((curr) => ({
-                            ...curr,
-                            first_run_completed: true,
-                          }));
-                          if (tauri) {
-                            void invokeCommand(
-                              "dismiss_first_run_guidance",
-                            ).catch(() => {});
-                          }
-                          queueMicrotask(() => recordBtnRef?.focus());
-                        }}
-                      >
-                        Got it
-                      </button>
-                    </div>
-                  </section>
-                )}
-              </Show>
-
-              <Show when={updateNotice()}>
-                {(msg) => (
-                  <output class="notice-row glass-surface notice-row--info">
-                    <span>{msg()}</span>
-                    <button
-                      type="button"
-                      class="notice-row__action"
-                      onClick={() => setUpdateNotice(null)}
-                    >
-                      Dismiss
-                    </button>
-                  </output>
-                )}
-              </Show>
-              <For each={preflight()?.notices ?? []}>
-                {(notice) => (
-                  <div
-                    class={`notice-row glass-surface notice-row--${notice.severity}`}
-                  >
-                    <span>{notice.message}</span>
-                    <Show
-                      when={
-                        notice.kind === "throughput_exceeded" &&
-                        preflight()?.throughput?.suggested_fps_cap
-                      }
-                    >
-                      {(cap) => (
-                        <button
-                          type="button"
-                          class="notice-row__action"
-                          onClick={() => setFpsCap(cap())}
-                        >
-                          Cap to {cap()} Hz
-                        </button>
-                      )}
-                    </Show>
-                    <Show
-                      when={
-                        notice.kind !== "throughput_exceeded" &&
-                        notice.action_hint
-                      }
-                    >
-                      <span class="notice-row__hint">{notice.action_hint}</span>
-                    </Show>
-                  </div>
-                )}
-              </For>
-
-              <Show when={hotkeyError()}>
-                {(err) => (
-                  <div class="notice-row glass-surface notice-row--warning">
-                    <span>{err()}</span>
-                  </div>
-                )}
-              </Show>
-
-              <Show when={errorMsg()}>
-                {(err) => (
-                  <div
-                    class="notice-row glass-surface notice-row--critical"
-                    role="alert"
-                  >
-                    <span>{err()}</span>
-                  </div>
-                )}
-              </Show>
-
-              <Show when={lastCompleted()}>
-                {(done) => (
-                  <div class="notice-row glass-surface notice-row--info">
-                    <span class="tabular-nums">
-                      Saved ({formatElapsedMs(done().active_duration_ms)},{" "}
-                      {done().segments.length}{" "}
-                      {done().segments.length === 1 ? "segment" : "segments"}
-                      {done().dropped_frames > 0
-                        ? `, ${done().dropped_frames} dropped`
-                        : ""}
-                      ){done().stop_reason ? ` — ${done().stop_reason}` : ""}
-                    </span>
-                    <div class="notice-row__actions">
-                      <button
-                        type="button"
-                        class="notice-row__action"
-                        onClick={() => void openEditor(done().folder)}
-                      >
-                        Open in Editor
-                      </button>
-                      <button
-                        type="button"
-                        class="notice-row__action"
-                        onClick={() => void openDebugViewer(done().folder)}
-                      >
-                        Inspect telemetry
-                      </button>
-                      <button
-                        type="button"
-                        class="notice-row__action"
-                        onClick={() => void openRecordingFolder(done().folder)}
-                      >
-                        Open folder
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </Show>
-            </div>
-          </Show>
+          />
         </div>
       </Show>
     </main>

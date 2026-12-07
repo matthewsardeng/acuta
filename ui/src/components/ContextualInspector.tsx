@@ -1,8 +1,5 @@
 import { For, Match, Show, Switch, createMemo, createSignal } from "solid-js";
 import {
-  type EditorCommand,
-  type EditorSelection,
-  type InspectorPanelKind,
   removeZoomSegmentCommand,
   resolveInspectorPanel,
   updateAudioCommand,
@@ -12,17 +9,19 @@ import {
   updateZoomSegmentCommand,
 } from "../editorModel";
 import type {
+  EditorCommand,
+  EditorSelection,
+  InspectorPanelKind,
+} from "../editorModel";
+import type {
   AutoZoomSettings,
   EasingCurve,
   FrameBackground,
   ProjectFile,
   ZoomSegment,
 } from "../ipc";
-import {
-  type BakedMotionTracks,
-  smoothnessToSpring,
-  springToSmoothness,
-} from "../motionCoreWasm";
+import { smoothnessToSpring, springToSmoothness } from "../motionCoreWasm";
+import type { BakedMotionTracks } from "../motionCoreWasm";
 import {
   computeDeletedRanges,
   getClipTrimBounds,
@@ -81,7 +80,9 @@ export function ContextualInspector(props: ContextualInspectorProps) {
   const selectedZoomSegment = createMemo<ZoomSegment | null>(() => {
     const sel = props.selection;
     const p = props.project;
-    if (sel.kind !== "zoom_segment" || !p) return null;
+    if (sel.kind !== "zoom_segment" || !p) {
+      return null;
+    }
     return p.zoom.segments.find((s) => s.id === sel.id) ?? null;
   });
 
@@ -120,6 +121,7 @@ export function ContextualInspector(props: ContextualInspectorProps) {
                     <span>Trim In (ms)</span>
                     <input
                       type="number"
+                      class="tabular-nums"
                       min={0}
                       max={Math.round(props.durationUs / 1000)}
                       value={Math.round(clipTrimBounds().trimInUs / 1000)}
@@ -143,6 +145,7 @@ export function ContextualInspector(props: ContextualInspectorProps) {
                     <span>Trim Out (ms)</span>
                     <input
                       type="number"
+                      class="tabular-nums"
                       min={1}
                       max={Math.round(props.durationUs / 1000)}
                       value={Math.round(clipTrimBounds().trimOutUs / 1000)}
@@ -185,194 +188,197 @@ export function ContextualInspector(props: ContextualInspectorProps) {
                   </button>
                 </Show>
 
-                <div class="inspector-header">
-                  <ZoomInIcon size={20} />
-                  <h2 class="inspector-section__title">Auto-Zoom</h2>
-                </div>
-                <p class="inspector-section__note tabular-nums">
-                  {formatLosslessZoom(
-                    props.sourceDims.width,
-                    props.sourceDims.height,
-                    props.exportDims.width,
-                    props.exportDims.height,
-                  )}
-                </p>
-                <label class="inspector-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={p().zoom.auto.enabled}
-                    onChange={(e) =>
-                      props.onApplyAutoZoom(
-                        { enabled: e.currentTarget.checked },
-                        "Toggle auto-zoom",
-                      )
-                    }
-                  />
-                  <span>Enable auto-zoom</span>
-                </label>
-                <Show when={p().zoom.auto.enabled}>
-                  <label class="inspector-checkbox">
-                    <input
-                      type="checkbox"
-                      checked={p().zoom.auto.triggers.click}
-                      onChange={(e) =>
-                        props.onApplyAutoZoom(
-                          {
-                            triggers: {
-                              ...p().zoom.auto.triggers,
-                              click: e.currentTarget.checked,
-                            },
-                          },
-                          "Auto-zoom click trigger",
-                        )
-                      }
-                    />
-                    <span>Trigger on clicks</span>
-                  </label>
-                  <label class="inspector-checkbox">
-                    <input
-                      type="checkbox"
-                      checked={p().zoom.auto.triggers.focus}
-                      onChange={(e) =>
-                        props.onApplyAutoZoom(
-                          {
-                            triggers: {
-                              ...p().zoom.auto.triggers,
-                              focus: e.currentTarget.checked,
-                            },
-                          },
-                          "Auto-zoom focus trigger",
-                        )
-                      }
-                    />
-                    <span>Trigger on UI focus</span>
-                  </label>
-                  <label class="inspector-checkbox">
-                    <input
-                      type="checkbox"
-                      checked={p().zoom.auto.triggers.caret}
-                      onChange={(e) =>
-                        props.onApplyAutoZoom(
-                          {
-                            triggers: {
-                              ...p().zoom.auto.triggers,
-                              caret: e.currentTarget.checked,
-                            },
-                          },
-                          "Auto-zoom caret trigger",
-                        )
-                      }
-                    />
-                    <span>Trigger on text caret</span>
-                  </label>
-                  <label class="inspector-field">
-                    <span class="tabular-nums">
-                      Scale ({p().zoom.auto.scale.toFixed(2)}x
-                      <Show
-                        when={
-                          !p().zoom.auto.allow_upscaling &&
-                          exceedsLosslessZoom(
-                            p().zoom.auto.scale,
-                            props.losslessZoomLimit,
-                          )
-                        }
-                      >
-                        {" "}
-                        &rarr; {Math.max(1, props.losslessZoomLimit).toFixed(2)}
-                        x sharp
-                      </Show>
-                      )
-                    </span>
-                    <input
-                      type="range"
-                      min={1.0}
-                      max={3.0}
-                      step={0.05}
-                      value={p().zoom.auto.scale}
-                      onInput={(e) =>
-                        props.onApplyAutoZoom(
-                          { scale: Number(e.currentTarget.value) },
-                          "Auto-zoom scale",
-                          "zoom.auto.scale",
-                        )
-                      }
-                    />
-                  </label>
-                  <label class="inspector-checkbox">
-                    <input
-                      type="checkbox"
-                      checked={p().zoom.auto.allow_upscaling}
-                      onChange={(e) =>
-                        props.onApplyAutoZoom(
-                          { allow_upscaling: e.currentTarget.checked },
-                          "Allow upscaling",
-                        )
-                      }
-                    />
-                    <span>Allow upscaling beyond sharp limit</span>
-                  </label>
-                  <Show when={p().zoom.auto.allow_upscaling}>
-                    <p class="inspector-section__note tabular-nums">
-                      FSR 1 EASU + RCAS active above{" "}
-                      {props.losslessZoomLimit.toFixed(2)}x
-                    </p>
-                  </Show>
-                  <div class="inspector-field-grid">
-                    <label class="inspector-field">
-                      <span>Hold (ms)</span>
-                      <input
-                        type="number"
-                        min={100}
-                        max={10000}
-                        step={50}
-                        value={p().zoom.auto.hold_ms}
-                        onInput={(e) =>
-                          props.onApplyAutoZoom(
-                            {
-                              hold_ms: Math.max(
-                                100,
-                                Number(e.currentTarget.value) || 100,
-                              ),
-                            },
-                            "Auto-zoom hold",
-                            "zoom.auto.hold_ms",
-                          )
-                        }
-                      />
-                    </label>
-                    <label class="inspector-field">
-                      <span>Min gap (ms)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={5000}
-                        step={50}
-                        value={p().zoom.auto.min_gap_ms}
-                        onInput={(e) =>
-                          props.onApplyAutoZoom(
-                            {
-                              min_gap_ms: Math.max(
-                                0,
-                                Number(e.currentTarget.value) || 0,
-                              ),
-                            },
-                            "Auto-zoom min gap",
-                            "zoom.auto.min_gap_ms",
-                          )
-                        }
-                      />
-                    </label>
+                <div class="inspector-subgroup">
+                  <div class="inspector-header">
+                    <ZoomInIcon size={20} />
+                    <h2 class="inspector-section__title">Auto-Zoom</h2>
                   </div>
-                  <button
-                    type="button"
-                    class="bar-chip"
-                    onClick={() =>
-                      props.onApplyAutoZoom({}, "Regenerate auto-zoom")
-                    }
-                  >
-                    Regenerate untouched auto
-                  </button>
-                </Show>
+                  <p class="inspector-section__note tabular-nums">
+                    {formatLosslessZoom(
+                      props.sourceDims.width,
+                      props.sourceDims.height,
+                      props.exportDims.width,
+                      props.exportDims.height,
+                    )}
+                  </p>
+                  <label class="inspector-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={p().zoom.auto.enabled}
+                      onChange={(e) =>
+                        props.onApplyAutoZoom(
+                          { enabled: e.currentTarget.checked },
+                          "Toggle auto-zoom",
+                        )
+                      }
+                    />
+                    <span>Enable auto-zoom</span>
+                  </label>
+                  <Show when={p().zoom.auto.enabled}>
+                    <label class="inspector-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={p().zoom.auto.triggers.click}
+                        onChange={(e) =>
+                          props.onApplyAutoZoom(
+                            {
+                              triggers: {
+                                ...p().zoom.auto.triggers,
+                                click: e.currentTarget.checked,
+                              },
+                            },
+                            "Auto-zoom click trigger",
+                          )
+                        }
+                      />
+                      <span>Trigger on clicks</span>
+                    </label>
+                    <label class="inspector-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={p().zoom.auto.triggers.focus}
+                        onChange={(e) =>
+                          props.onApplyAutoZoom(
+                            {
+                              triggers: {
+                                ...p().zoom.auto.triggers,
+                                focus: e.currentTarget.checked,
+                              },
+                            },
+                            "Auto-zoom focus trigger",
+                          )
+                        }
+                      />
+                      <span>Trigger on UI focus</span>
+                    </label>
+                    <label class="inspector-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={p().zoom.auto.triggers.caret}
+                        onChange={(e) =>
+                          props.onApplyAutoZoom(
+                            {
+                              triggers: {
+                                ...p().zoom.auto.triggers,
+                                caret: e.currentTarget.checked,
+                              },
+                            },
+                            "Auto-zoom caret trigger",
+                          )
+                        }
+                      />
+                      <span>Trigger on text caret</span>
+                    </label>
+                    <label class="inspector-field">
+                      <span class="tabular-nums">
+                        Scale ({p().zoom.auto.scale.toFixed(2)}x
+                        <Show
+                          when={
+                            !p().zoom.auto.allow_upscaling &&
+                            exceedsLosslessZoom(
+                              p().zoom.auto.scale,
+                              props.losslessZoomLimit,
+                            )
+                          }
+                        >
+                          {" "}
+                          &rarr;{" "}
+                          {Math.max(1, props.losslessZoomLimit).toFixed(2)}x
+                          sharp
+                        </Show>
+                        )
+                      </span>
+                      <input
+                        type="range"
+                        min={1.0}
+                        max={3.0}
+                        step={0.05}
+                        value={p().zoom.auto.scale}
+                        onInput={(e) =>
+                          props.onApplyAutoZoom(
+                            { scale: Number(e.currentTarget.value) },
+                            "Auto-zoom scale",
+                            "zoom.auto.scale",
+                          )
+                        }
+                      />
+                    </label>
+                    <label class="inspector-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={p().zoom.auto.allow_upscaling}
+                        onChange={(e) =>
+                          props.onApplyAutoZoom(
+                            { allow_upscaling: e.currentTarget.checked },
+                            "Allow upscaling",
+                          )
+                        }
+                      />
+                      <span>Allow upscaling beyond sharp limit</span>
+                    </label>
+                    <Show when={p().zoom.auto.allow_upscaling}>
+                      <p class="inspector-section__note tabular-nums">
+                        FSR 1 EASU + RCAS active above{" "}
+                        {props.losslessZoomLimit.toFixed(2)}x
+                      </p>
+                    </Show>
+                    <div class="inspector-field-grid">
+                      <label class="inspector-field">
+                        <span>Hold (ms)</span>
+                        <input
+                          type="number"
+                          min={100}
+                          max={10_000}
+                          step={50}
+                          value={p().zoom.auto.hold_ms}
+                          onInput={(e) =>
+                            props.onApplyAutoZoom(
+                              {
+                                hold_ms: Math.max(
+                                  100,
+                                  Number(e.currentTarget.value) || 100,
+                                ),
+                              },
+                              "Auto-zoom hold",
+                              "zoom.auto.hold_ms",
+                            )
+                          }
+                        />
+                      </label>
+                      <label class="inspector-field">
+                        <span>Min gap (ms)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={5000}
+                          step={50}
+                          value={p().zoom.auto.min_gap_ms}
+                          onInput={(e) =>
+                            props.onApplyAutoZoom(
+                              {
+                                min_gap_ms: Math.max(
+                                  0,
+                                  Number(e.currentTarget.value) || 0,
+                                ),
+                              },
+                              "Auto-zoom min gap",
+                              "zoom.auto.min_gap_ms",
+                            )
+                          }
+                        />
+                      </label>
+                    </div>
+                    <button
+                      type="button"
+                      class="bar-chip"
+                      onClick={() =>
+                        props.onApplyAutoZoom({}, "Regenerate auto-zoom")
+                      }
+                    >
+                      Regenerate untouched auto
+                    </button>
+                  </Show>
+                </div>
               </div>
             </Match>
 
@@ -919,184 +925,188 @@ export function ContextualInspector(props: ContextualInspectorProps) {
                     </p>
                   )}
                 </Show>
-                <label class="inspector-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={p().cursor.idle_hide.enabled}
-                    onChange={(e) =>
-                      props.onDispatch(
-                        updateCursorCommand({
-                          idle_hide: {
-                            ...p().cursor.idle_hide,
-                            enabled: e.currentTarget.checked,
-                          },
-                        }),
-                      )
-                    }
-                  />
-                  <span>Hide cursor when idle</span>
-                </label>
-                <Show when={p().cursor.idle_hide.enabled}>
-                  <div class="inspector-field-grid">
-                    <label class="inspector-field">
-                      <span>After (ms)</span>
-                      <input
-                        type="number"
-                        min={200}
-                        max={30000}
-                        step={100}
-                        value={p().cursor.idle_hide.after_ms}
-                        onInput={(e) =>
-                          props.onDispatch(
-                            updateCursorCommand(
-                              {
-                                idle_hide: {
-                                  ...p().cursor.idle_hide,
-                                  after_ms: Math.max(
-                                    200,
-                                    Number(e.currentTarget.value) || 200,
-                                  ),
-                                },
-                              },
-                              "Idle hide delay",
-                              "cursor.idle_after",
-                            ),
-                          )
-                        }
-                      />
-                    </label>
-                    <label class="inspector-field">
-                      <span>Fade (ms)</span>
-                      <input
-                        type="number"
-                        min={50}
-                        max={2000}
-                        step={50}
-                        value={p().cursor.idle_hide.fade_ms}
-                        onInput={(e) =>
-                          props.onDispatch(
-                            updateCursorCommand(
-                              {
-                                idle_hide: {
-                                  ...p().cursor.idle_hide,
-                                  fade_ms: Math.max(
-                                    50,
-                                    Number(e.currentTarget.value) || 50,
-                                  ),
-                                },
-                              },
-                              "Idle hide fade",
-                              "cursor.idle_fade",
-                            ),
-                          )
-                        }
-                      />
-                    </label>
-                  </div>
-                </Show>
-                <label class="inspector-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={p().cursor.ripple.enabled}
-                    onChange={(e) =>
-                      props.onDispatch(
-                        updateCursorCommand({
-                          ripple: {
-                            ...p().cursor.ripple,
-                            enabled: e.currentTarget.checked,
-                          },
-                        }),
-                      )
-                    }
-                  />
-                  <span>Show click ripple</span>
-                </label>
-                <Show when={p().cursor.ripple.enabled}>
-                  <div class="inspector-field-grid">
-                    <label class="inspector-field">
-                      <span>Radius (px)</span>
-                      <input
-                        type="number"
-                        min={8}
-                        max={96}
-                        step={2}
-                        value={Math.round(p().cursor.ripple.radius)}
-                        onInput={(e) =>
-                          props.onDispatch(
-                            updateCursorCommand(
-                              {
-                                ripple: {
-                                  ...p().cursor.ripple,
-                                  radius: Math.max(
-                                    8,
-                                    Number(e.currentTarget.value) || 8,
-                                  ),
-                                },
-                              },
-                              "Ripple radius",
-                              "cursor.ripple.radius",
-                            ),
-                          )
-                        }
-                      />
-                    </label>
-                    <label class="inspector-field">
-                      <span>Duration (ms)</span>
-                      <input
-                        type="number"
-                        min={80}
-                        max={1200}
-                        step={20}
-                        value={p().cursor.ripple.duration_ms}
-                        onInput={(e) =>
-                          props.onDispatch(
-                            updateCursorCommand(
-                              {
-                                ripple: {
-                                  ...p().cursor.ripple,
-                                  duration_ms: Math.max(
-                                    80,
-                                    Number(e.currentTarget.value) || 80,
-                                  ),
-                                },
-                              },
-                              "Ripple duration",
-                              "cursor.ripple.duration",
-                            ),
-                          )
-                        }
-                      />
-                    </label>
-                  </div>
-                  <label class="inspector-field">
-                    <span class="tabular-nums">
-                      Ripple Opacity (
-                      {Math.round(p().cursor.ripple.opacity * 100)}
-                      %)
-                    </span>
+                <div class="inspector-subgroup">
+                  <label class="inspector-checkbox">
                     <input
-                      type="range"
-                      min={0.05}
-                      max={1}
-                      step={0.05}
-                      value={p().cursor.ripple.opacity}
-                      onInput={(e) =>
+                      type="checkbox"
+                      checked={p().cursor.idle_hide.enabled}
+                      onChange={(e) =>
                         props.onDispatch(
-                          updateCursorCommand(
-                            {
-                              ripple: {
-                                ...p().cursor.ripple,
-                                opacity: Number(e.currentTarget.value),
-                              },
+                          updateCursorCommand({
+                            idle_hide: {
+                              ...p().cursor.idle_hide,
+                              enabled: e.currentTarget.checked,
                             },
-                            "Ripple opacity",
-                            "cursor.ripple.opacity",
-                          ),
+                          }),
                         )
                       }
                     />
+                    <span>Hide cursor when idle</span>
                   </label>
-                </Show>
+                  <Show when={p().cursor.idle_hide.enabled}>
+                    <div class="inspector-field-grid">
+                      <label class="inspector-field">
+                        <span>After (ms)</span>
+                        <input
+                          type="number"
+                          min={200}
+                          max={30_000}
+                          step={100}
+                          value={p().cursor.idle_hide.after_ms}
+                          onInput={(e) =>
+                            props.onDispatch(
+                              updateCursorCommand(
+                                {
+                                  idle_hide: {
+                                    ...p().cursor.idle_hide,
+                                    after_ms: Math.max(
+                                      200,
+                                      Number(e.currentTarget.value) || 200,
+                                    ),
+                                  },
+                                },
+                                "Idle hide delay",
+                                "cursor.idle_after",
+                              ),
+                            )
+                          }
+                        />
+                      </label>
+                      <label class="inspector-field">
+                        <span>Fade (ms)</span>
+                        <input
+                          type="number"
+                          min={50}
+                          max={2000}
+                          step={50}
+                          value={p().cursor.idle_hide.fade_ms}
+                          onInput={(e) =>
+                            props.onDispatch(
+                              updateCursorCommand(
+                                {
+                                  idle_hide: {
+                                    ...p().cursor.idle_hide,
+                                    fade_ms: Math.max(
+                                      50,
+                                      Number(e.currentTarget.value) || 50,
+                                    ),
+                                  },
+                                },
+                                "Idle hide fade",
+                                "cursor.idle_fade",
+                              ),
+                            )
+                          }
+                        />
+                      </label>
+                    </div>
+                  </Show>
+                  <div class="inspector-subgroup">
+                    <label class="inspector-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={p().cursor.ripple.enabled}
+                        onChange={(e) =>
+                          props.onDispatch(
+                            updateCursorCommand({
+                              ripple: {
+                                ...p().cursor.ripple,
+                                enabled: e.currentTarget.checked,
+                              },
+                            }),
+                          )
+                        }
+                      />
+                      <span>Show click ripple</span>
+                    </label>
+                    <Show when={p().cursor.ripple.enabled}>
+                      <div class="inspector-field-grid">
+                        <label class="inspector-field">
+                          <span>Radius (px)</span>
+                          <input
+                            type="number"
+                            min={8}
+                            max={96}
+                            step={2}
+                            value={Math.round(p().cursor.ripple.radius)}
+                            onInput={(e) =>
+                              props.onDispatch(
+                                updateCursorCommand(
+                                  {
+                                    ripple: {
+                                      ...p().cursor.ripple,
+                                      radius: Math.max(
+                                        8,
+                                        Number(e.currentTarget.value) || 8,
+                                      ),
+                                    },
+                                  },
+                                  "Ripple radius",
+                                  "cursor.ripple.radius",
+                                ),
+                              )
+                            }
+                          />
+                        </label>
+                        <label class="inspector-field">
+                          <span>Duration (ms)</span>
+                          <input
+                            type="number"
+                            min={80}
+                            max={1200}
+                            step={20}
+                            value={p().cursor.ripple.duration_ms}
+                            onInput={(e) =>
+                              props.onDispatch(
+                                updateCursorCommand(
+                                  {
+                                    ripple: {
+                                      ...p().cursor.ripple,
+                                      duration_ms: Math.max(
+                                        80,
+                                        Number(e.currentTarget.value) || 80,
+                                      ),
+                                    },
+                                  },
+                                  "Ripple duration",
+                                  "cursor.ripple.duration",
+                                ),
+                              )
+                            }
+                          />
+                        </label>
+                      </div>
+                      <label class="inspector-field">
+                        <span class="tabular-nums">
+                          Ripple Opacity (
+                          {Math.round(p().cursor.ripple.opacity * 100)}
+                          %)
+                        </span>
+                        <input
+                          type="range"
+                          min={0.05}
+                          max={1}
+                          step={0.05}
+                          value={p().cursor.ripple.opacity}
+                          onInput={(e) =>
+                            props.onDispatch(
+                              updateCursorCommand(
+                                {
+                                  ripple: {
+                                    ...p().cursor.ripple,
+                                    opacity: Number(e.currentTarget.value),
+                                  },
+                                },
+                                "Ripple opacity",
+                                "cursor.ripple.opacity",
+                              ),
+                            )
+                          }
+                        />
+                      </label>
+                    </Show>
+                  </div>
+                </div>
               </div>
             </Match>
 
@@ -1258,7 +1268,9 @@ export function ContextualInspector(props: ContextualInspectorProps) {
                       accept="image/png,image/jpeg,image/webp"
                       onChange={(e) => {
                         const file = e.currentTarget.files?.[0];
-                        if (!file) return;
+                        if (!file) {
+                          return;
+                        }
                         const reader = new FileReader();
                         reader.onload = () => {
                           if (typeof reader.result === "string") {
@@ -1457,62 +1469,65 @@ export function ContextualInspector(props: ContextualInspectorProps) {
                   />
                   <span>Mute system audio</span>
                 </label>
-                <label class="inspector-field">
-                  <span class="inspector-label-row tabular-nums">
-                    <MicIcon size={20} muted={p().audio.tracks.mic.muted} />
-                    Mic Volume ({Math.round(p().audio.tracks.mic.volume * 100)}
-                    %)
-                  </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1.5}
-                    step={0.05}
-                    value={p().audio.tracks.mic.volume}
-                    onInput={(e) => {
-                      const v = Number(e.currentTarget.value);
-                      props.onDispatch(
-                        updateAudioCommand(
-                          (a) => {
-                            a.tracks.mic.volume = v;
-                          },
-                          "Mic volume",
-                          "audio.mic.vol",
-                        ),
-                      );
-                    }}
-                  />
-                </label>
-                <label class="inspector-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={p().audio.tracks.mic.muted}
-                    onChange={(e) => {
-                      const muted = e.currentTarget.checked;
-                      props.onDispatch(
-                        updateAudioCommand((a) => {
-                          a.tracks.mic.muted = muted;
-                        }, "Mute microphone"),
-                      );
-                    }}
-                  />
-                  <span>Mute microphone</span>
-                </label>
-                <label class="inspector-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={p().audio.tracks.mic.denoise_rnnoise}
-                    onChange={(e) => {
-                      const enabled = e.currentTarget.checked;
-                      props.onDispatch(
-                        updateAudioCommand((a) => {
-                          a.tracks.mic.denoise_rnnoise = enabled;
-                        }, "Toggle RNNoise"),
-                      );
-                    }}
-                  />
-                  <span>Denoise mic (RNNoise)</span>
-                </label>
+                <div class="inspector-subgroup">
+                  <label class="inspector-field">
+                    <span class="inspector-label-row tabular-nums">
+                      <MicIcon size={20} muted={p().audio.tracks.mic.muted} />
+                      Mic Volume (
+                      {Math.round(p().audio.tracks.mic.volume * 100)}
+                      %)
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1.5}
+                      step={0.05}
+                      value={p().audio.tracks.mic.volume}
+                      onInput={(e) => {
+                        const v = Number(e.currentTarget.value);
+                        props.onDispatch(
+                          updateAudioCommand(
+                            (a) => {
+                              a.tracks.mic.volume = v;
+                            },
+                            "Mic volume",
+                            "audio.mic.vol",
+                          ),
+                        );
+                      }}
+                    />
+                  </label>
+                  <label class="inspector-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={p().audio.tracks.mic.muted}
+                      onChange={(e) => {
+                        const muted = e.currentTarget.checked;
+                        props.onDispatch(
+                          updateAudioCommand((a) => {
+                            a.tracks.mic.muted = muted;
+                          }, "Mute microphone"),
+                        );
+                      }}
+                    />
+                    <span>Mute microphone</span>
+                  </label>
+                  <label class="inspector-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={p().audio.tracks.mic.denoise_rnnoise}
+                      onChange={(e) => {
+                        const enabled = e.currentTarget.checked;
+                        props.onDispatch(
+                          updateAudioCommand((a) => {
+                            a.tracks.mic.denoise_rnnoise = enabled;
+                          }, "Toggle RNNoise"),
+                        );
+                      }}
+                    />
+                    <span>Denoise mic (RNNoise)</span>
+                  </label>
+                </div>
               </div>
             </Match>
           </Switch>

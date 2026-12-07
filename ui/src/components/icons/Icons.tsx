@@ -309,4 +309,4 @@ export const ICON_COMPONENTS: Record<IconName, Component<IconProps>> = {
   export: ExportIcon,
 };
 
-export const ICON_NAMES = Object.keys(ICON_COMPONENTS) as IconName[];
+export const ICON_NAMES = Object.keys(ICON_COMPONENTS) as Array<IconName>;

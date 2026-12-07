@@ -3,15 +3,22 @@ import { PREVIEW_FALLBACK_SOURCES } from "./ipc";
 import {
   adjustRegionBoxByKey,
   buildFpsOptions,
+  clampRegionBox,
+  computeRegionDimsPosition,
+  computeRegionToolbarPosition,
   formatBytes,
   formatDeliveredFps,
+  formatDisplayName,
   formatDropsLabel,
   formatElapsedMs,
   formatHz,
   formatLatencyMs,
   keyboardEventToHotkey,
-  nextCountdown,
+  moveRegionBox,
   normalizeRegionSelection,
+  physicalRectToCssBox,
+  resizeRegionBox,
+  resolveAudioDeviceLabel,
 } from "./recordingModel";
 
 describe("Recording UX Model Helpers", () => {
@@ -88,10 +95,7 @@ describe("Recording UX Model Helpers", () => {
     ).toBeNull();
   });
 
-  it("cycles countdown options and formats byte sizes", () => {
-    expect(nextCountdown(0)).toBe(3);
-    expect(nextCountdown(3)).toBe(5);
-    expect(nextCountdown(5)).toBe(0);
+  it("formats byte sizes", () => {
     expect(formatBytes(512 * 1024 * 1024)).toBe("512 MiB");
     expect(formatBytes(2.5 * 1024 * 1024 * 1024)).toBe("2.5 GiB");
   });
@@ -146,5 +150,165 @@ describe("Recording UX Model Helpers", () => {
       600,
     );
     expect(minClamped).toEqual({ left: 100, top: 100, width: 32, height: 40 });
+  });
+
+  it("resolves active, default, empty, and disconnected audio device labels", () => {
+    const devices = [
+      { id: "mic-1", name: "USB Condenser Mic", is_default: true },
+      { id: "mic-2", name: "Headset Mic", is_default: false },
+    ];
+    expect(resolveAudioDeviceLabel(devices, "mic-2")).toBe("Headset Mic");
+    expect(resolveAudioDeviceLabel(devices, null)).toBe(
+      "System Default (USB Condenser Mic)",
+    );
+    expect(resolveAudioDeviceLabel(devices, "removed-mic")).toBe(
+      "Disconnected device",
+    );
+    expect(resolveAudioDeviceLabel([], null)).toBe("System Default");
+  });
+
+  it("round-trips physical region rectangles and CSS boxes across mixed DPI scales", () => {
+    const bounds = { x: -2560, y: 0, width: 2560, height: 1440 };
+    for (const scale of [1, 1.25, 1.5, 1.75, 2]) {
+      const rect = normalizeRegionSelection(100, 80, 420, 240, bounds, scale);
+      expect(rect).not.toBeNull();
+      const css = physicalRectToCssBox(rect, bounds, scale);
+      expect(css).not.toBeNull();
+      expect(css?.left).toBeCloseTo(100, 1);
+      expect(css?.top).toBeCloseTo(80, 1);
+      expect(css?.width).toBeCloseTo(320, 1);
+      expect(css?.height).toBeCloseTo(160, 1);
+    }
+
+    expect(
+      physicalRectToCssBox(
+        { x: 100, y: 100, width: 300, height: 200 },
+        bounds,
+        1.5,
+      ),
+    ).toBeNull();
+  });
+
+  it("moves and resizes region boxes from all 8 handles while anchoring opposite edges", () => {
+    const origin = { left: 200, top: 150, width: 300, height: 200 };
+
+    const moved = moveRegionBox(origin, 1000, 1000, 1000, 600);
+    expect(moved).toEqual({ left: 700, top: 400, width: 300, height: 200 });
+    expect(moveRegionBox(origin, -500, -500, 1000, 600)).toEqual({
+      left: 0,
+      top: 0,
+      width: 300,
+      height: 200,
+    });
+
+    const nw = resizeRegionBox(origin, "nw", 400, 400, 1000, 600, 32);
+    expect(nw).toEqual({ left: 468, top: 318, width: 32, height: 32 });
+    expect(nw.left + nw.width).toBe(500);
+    expect(nw.top + nw.height).toBe(350);
+
+    const se = resizeRegionBox(origin, "se", 80, 60, 1000, 600, 32);
+    expect(se).toEqual({ left: 200, top: 150, width: 380, height: 260 });
+
+    const n = resizeRegionBox(origin, "n", 99, -200, 1000, 600, 32);
+    expect(n).toEqual({ left: 200, top: 0, width: 300, height: 350 });
+
+    const s = resizeRegionBox(origin, "s", 0, 500, 1000, 600, 32);
+    expect(s).toEqual({ left: 200, top: 150, width: 300, height: 450 });
+
+    const w = resizeRegionBox(origin, "w", 50, 0, 1000, 600, 32);
+    expect(w).toEqual({ left: 250, top: 150, width: 250, height: 200 });
+
+    const e = resizeRegionBox(origin, "e", -500, 0, 1000, 600, 32);
+    expect(e).toEqual({ left: 200, top: 150, width: 32, height: 200 });
+
+    const ne = resizeRegionBox(origin, "ne", 50, -30, 1000, 600, 32);
+    expect(ne).toEqual({ left: 200, top: 120, width: 350, height: 230 });
+
+    const sw = resizeRegionBox(origin, "sw", -40, 40, 1000, 600, 32);
+    expect(sw).toEqual({ left: 160, top: 150, width: 340, height: 240 });
+
+    expect(
+      clampRegionBox(
+        { left: -20, top: -10, width: 2000, height: 100 },
+        800,
+        600,
+      ),
+    ).toEqual({ left: 0, top: 0, width: 800, height: 100 });
+  });
+
+  it("positions region action toolbar below, above near bottom edge, or inside full-screen boxes", () => {
+    const mid = computeRegionToolbarPosition(
+      { left: 200, top: 150, width: 300, height: 200 },
+      1280,
+      720,
+    );
+    expect(mid.top).toBe(360);
+
+    const nearBottom = computeRegionToolbarPosition(
+      { left: 200, top: 480, width: 300, height: 220 },
+      1280,
+      720,
+    );
+    expect(nearBottom.top).toBe(434);
+
+    const fullScreen = computeRegionToolbarPosition(
+      { left: 0, top: 0, width: 1280, height: 720 },
+      1280,
+      720,
+    );
+    expect(fullScreen.top).toBe(674);
+  });
+
+  it("formats raw Windows GDI display names cleanly while preserving monitor names", () => {
+    expect(
+      formatDisplayName({
+        friendly_name: String.raw`\\.\DISPLAY1`,
+        is_primary: true,
+      }),
+    ).toBe("Display 1");
+    expect(
+      formatDisplayName({
+        friendly_name: String.raw`\\.\DISPLAY2`,
+        is_primary: false,
+      }),
+    ).toBe("Display 2");
+    expect(
+      formatDisplayName({
+        friendly_name: "  Dell U2723QE  ",
+        is_primary: false,
+      }),
+    ).toBe("Dell U2723QE");
+    expect(formatDisplayName({ friendly_name: "   ", is_primary: true })).toBe(
+      "Display",
+    );
+  });
+
+  it("positions region dimensions badge outside small boxes and inside full-screen boxes", () => {
+    // Mid-screen box: placed cleanly above
+    expect(
+      computeRegionDimsPosition(
+        { left: 200, top: 150, width: 300, height: 200 },
+        1280,
+        720,
+      ),
+    ).toEqual({ left: 200, top: 116 });
+
+    // Small 48x48 box at top-left edge: placed below so it never covers the box
+    const topLeftSmall = computeRegionDimsPosition(
+      { left: 20, top: 20, width: 48, height: 48 },
+      1280,
+      720,
+    );
+    expect(topLeftSmall.top).toBe(76);
+    expect(topLeftSmall.left).toBe(20);
+
+    // Full-screen box at 200% DPI (640x360 CSS): placed inside top-left
+    expect(
+      computeRegionDimsPosition(
+        { left: 0, top: 0, width: 640, height: 360 },
+        640,
+        360,
+      ),
+    ).toEqual({ left: 8, top: 8 });
   });
 });

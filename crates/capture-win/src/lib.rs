@@ -4,6 +4,8 @@ pub mod dpi;
 #[cfg(target_os = "windows")]
 pub mod dxgi;
 #[cfg(target_os = "windows")]
+pub mod gdi_window;
+#[cfg(target_os = "windows")]
 pub mod gpu;
 pub mod source;
 #[cfg(target_os = "windows")]
@@ -34,16 +36,19 @@ pub use source::{
     ResolvedBackend, WIN10_MIN_BUILD, WIN11_MIN_BUILD,
 };
 pub use window::{
-    capture_window_thumbnail, enumerate_windows, enumerate_windows_with_options,
-    enumerate_windows_with_thumbnails, fit_thumbnail_dimensions, get_window_display_affinity,
-    inspect_window_security, is_capturable_window_candidate, is_current_process_elevated,
-    set_window_exclude_from_capture, WindowEnumOptions, WindowFilterCandidate, WindowInfo,
-    WindowSecurityStatus, WindowThumbnail, DISPLAY_AFFINITY_EXCLUDE_FROM_CAPTURE,
-    DISPLAY_AFFINITY_MONITOR, DISPLAY_AFFINITY_NONE,
+    capture_window_thumbnail, classify_window_availability, enumerate_windows,
+    enumerate_windows_with_options, enumerate_windows_with_thumbnails, fit_thumbnail_dimensions,
+    get_window_display_affinity, inspect_window_availability, inspect_window_security,
+    is_capturable_window_candidate, is_current_process_elevated, set_window_exclude_from_capture,
+    WindowAvailability, WindowEnumOptions, WindowFilterCandidate, WindowInfo, WindowSecurityStatus,
+    WindowThumbnail, DISPLAY_AFFINITY_EXCLUDE_FROM_CAPTURE, DISPLAY_AFFINITY_MONITOR,
+    DISPLAY_AFFINITY_NONE, MIN_CAPTURABLE_WINDOW_PX,
 };
 
 #[cfg(target_os = "windows")]
 pub use dxgi::DxgiDuplicationCaptureSource;
+#[cfg(target_os = "windows")]
+pub use gdi_window::GdiWindowCaptureSource;
 #[cfg(target_os = "windows")]
 pub use gpu::{qpc_freq, qpc_now, windows_build_number, CapturedFrame, GpuCropper};
 #[cfg(target_os = "windows")]
@@ -55,6 +60,7 @@ pub use wgc::WgcCaptureSource;
 pub enum WindowsCaptureSource {
     Wgc(WgcCaptureSource),
     Dxgi(DxgiDuplicationCaptureSource),
+    GdiWindow(GdiWindowCaptureSource),
 }
 
 #[cfg(target_os = "windows")]
@@ -72,6 +78,7 @@ impl WindowsCaptureSource {
                 Some((dev, ctx))
             }
             Self::Dxgi(s) => s.d3d11_device_and_context(),
+            Self::GdiWindow(s) => s.d3d11_device_and_context(),
         }
     }
 }
@@ -84,6 +91,7 @@ impl CaptureSource for WindowsCaptureSource {
         match self {
             Self::Wgc(s) => s.start(),
             Self::Dxgi(s) => s.start(),
+            Self::GdiWindow(s) => s.start(),
         }
     }
 
@@ -91,6 +99,7 @@ impl CaptureSource for WindowsCaptureSource {
         match self {
             Self::Wgc(s) => s.stop(),
             Self::Dxgi(s) => s.stop(),
+            Self::GdiWindow(s) => s.stop(),
         }
     }
 
@@ -101,6 +110,7 @@ impl CaptureSource for WindowsCaptureSource {
         match self {
             Self::Wgc(s) => s.next_frame(timeout),
             Self::Dxgi(s) => s.next_frame(timeout),
+            Self::GdiWindow(s) => s.next_frame(timeout),
         }
     }
 
@@ -108,6 +118,7 @@ impl CaptureSource for WindowsCaptureSource {
         match self {
             Self::Wgc(s) => s.metadata(),
             Self::Dxgi(s) => s.metadata(),
+            Self::GdiWindow(s) => s.metadata(),
         }
     }
 
@@ -115,6 +126,7 @@ impl CaptureSource for WindowsCaptureSource {
         match self {
             Self::Wgc(s) => s.stats(),
             Self::Dxgi(s) => s.stats(),
+            Self::GdiWindow(s) => s.stats(),
         }
     }
 }
@@ -125,8 +137,19 @@ pub fn create_capture_source(config: CaptureConfig) -> Result<WindowsCaptureSour
     let resolved = select_backend(config.backend, &config.target, os_build)?;
 
     match resolved {
-        ResolvedBackend::Wgc => Ok(WindowsCaptureSource::Wgc(WgcCaptureSource::new(config)?)),
-        ResolvedBackend::DxgiDesktopDuplication => {
+        ResolvedBackend::Wgc => match WgcCaptureSource::new(config.clone()) {
+            Ok(wgc) => Ok(WindowsCaptureSource::Wgc(wgc)),
+            Err(CaptureError::BackendUnavailable { .. })
+                if config.backend == CaptureBackendKind::Auto
+                    && matches!(config.target, CaptureTarget::Window { .. }) =>
+            {
+                Ok(WindowsCaptureSource::GdiWindow(
+                    GdiWindowCaptureSource::new(config)?,
+                ))
+            }
+            Err(err) => Err(err),
+        },
+        ResolvedBackend::DxgiDesktopDuplication | ResolvedBackend::GdiPrintWindow => {
             match DxgiDuplicationCaptureSource::new(config.clone()) {
                 Ok(dxgi) => Ok(WindowsCaptureSource::Dxgi(dxgi)),
                 Err(CaptureError::BackendUnavailable { .. })

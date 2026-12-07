@@ -92,25 +92,29 @@ export interface TelemetryOverlaySnapshot {
   cursorLagFrames: number | null;
   cursorVisible: boolean;
   cursorShape: CursorShapeDef | null;
-  activeClicks: ActiveClickOverlay[];
+  activeClicks: Array<ActiveClickOverlay>;
   windowBounds: WindowBoundsOverlay | null;
   focusRect: FocusRectOverlay | null;
   caretRect: CaretRectOverlay | null;
   hookGapCount: number;
-  recentMarkers: TimedMarker[];
+  recentMarkers: Array<TimedMarker>;
 }
 
 export function parseHwndToken(token: string | undefined): number | null {
-  if (!token) return null;
+  if (!token) {
+    return null;
+  }
   const trimmed = token.trim();
-  if (!trimmed) return null;
+  if (!trimmed) {
+    return null;
+  }
   const parsed = /^0x/i.test(trimmed)
     ? Number.parseInt(trimmed.slice(2), 16)
     : Number.parseInt(trimmed, 10);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
 
-function upperBound(arr: readonly number[], target: number): number {
+function upperBound(arr: ReadonlyArray<number>, target: number): number {
   let lo = 0;
   let hi = arr.length;
   while (lo < hi) {
@@ -125,7 +129,7 @@ function upperBound(arr: readonly number[], target: number): number {
 }
 
 function lowerBoundBy<T>(
-  arr: readonly T[],
+  arr: ReadonlyArray<T>,
   target: number,
   key: (item: T) => number,
 ): number {
@@ -143,7 +147,7 @@ function lowerBoundBy<T>(
 }
 
 function latestIndexAtOrBefore<T>(
-  arr: readonly T[],
+  arr: ReadonlyArray<T>,
   tUs: number,
   key: (item: T) => number,
 ): number {
@@ -170,7 +174,7 @@ interface InterpolatedWindowResult {
 }
 
 function findInterpolatedWindow(
-  windowBounds: readonly TimedWindowBounds[],
+  windowBounds: ReadonlyArray<TimedWindowBounds>,
   tUs: number,
   preferredWindowId: number | null,
 ): InterpolatedWindowResult | null {
@@ -192,9 +196,13 @@ function findInterpolatedWindow(
       preferredWindowId !== null
         ? b.window_id === preferredWindowId
         : b.is_foreground;
-    if (!matches) continue;
+    if (!matches) {
+      continue;
+    }
 
-    if (first === null) first = item;
+    if (first === null) {
+      first = item;
+    }
     if (item.t_us <= tUs) {
       prev = item;
     } else {
@@ -208,7 +216,9 @@ function findInterpolatedWindow(
   }
 
   const p = prev ?? first;
-  if (!p) return null;
+  if (!p) {
+    return null;
+  }
 
   if (
     prev !== null &&
@@ -350,10 +360,12 @@ export function sampleTelemetryAt(
     minT,
     (g) => g.down_t_us,
   );
-  const activeClicks: ActiveClickOverlay[] = [];
+  const activeClicks: Array<ActiveClickOverlay> = [];
   for (let i = startGesture; i < timeline.derived_gestures.length; i += 1) {
     const g = timeline.derived_gestures[i];
-    if (g.down_t_us > safeTUs) break;
+    if (g.down_t_us > safeTUs) {
+      break;
+    }
     const ageRatio = Math.min(
       1,
       Math.max(0, (safeTUs - g.down_t_us) / safeClickWindow),
@@ -427,7 +439,7 @@ export function sampleTelemetryAt(
       : null;
 
   let hookGapCount = 0;
-  const recentMarkers: TimedMarker[] = [];
+  const recentMarkers: Array<TimedMarker> = [];
   for (const m of timeline.markers) {
     if (m.marker.kind === "hook_gap") {
       hookGapCount += 1;
@@ -485,10 +497,10 @@ export function computeContainedViewport(
 }
 
 export function formatTimecodeUs(tUs: number): string {
-  const safeMs = Math.max(0, Math.round(tUs / 1_000));
+  const safeMs = Math.max(0, Math.round(tUs / 1000));
   const mins = Math.floor(safeMs / 60_000);
-  const secs = Math.floor((safeMs % 60_000) / 1_000);
-  const ms = safeMs % 1_000;
+  const secs = Math.floor((safeMs % 60_000) / 1000);
+  const ms = safeMs % 1000;
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
 }
 
@@ -713,14 +725,14 @@ function drawTag(
 
 export function createSyntheticMovingWindowDebugSession(): TelemetryDebugSession {
   const durationUs = 8_000_000;
-  const windowId = 0x42a0;
+  const windowId = 0x42_a0;
   const width = 1280;
   const height = 720;
 
-  const moveT: number[] = [];
-  const moveX: number[] = [];
-  const moveY: number[] = [];
-  const windowBounds: TimedWindowBounds[] = [];
+  const moveT: Array<number> = [];
+  const moveX: Array<number> = [];
+  const moveY: Array<number> = [];
+  const windowBounds: Array<TimedWindowBounds> = [];
 
   for (let ms = 0; ms <= 8000; ms += 16) {
     const tUs = ms * 1000;

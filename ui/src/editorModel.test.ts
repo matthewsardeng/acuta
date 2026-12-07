@@ -1,9 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  type AutosaveStatus,
   CommandStack,
   DebouncedAutosaver,
-  type TimerAdapter,
   addZoomSegmentCommand,
   createSyntheticEditorWorkspace,
   removeZoomSegmentCommand,
@@ -14,6 +12,7 @@ import {
   updateFrameCommand,
   updateZoomSegmentCommand,
 } from "./editorModel";
+import type { AutosaveStatus, TimerAdapter } from "./editorModel";
 import type { ProjectFile } from "./ipc";
 
 function createFakeTimers() {
@@ -25,10 +24,10 @@ function createFakeTimers() {
     setTimeout(cb, ms) {
       const id = nextId++;
       tasks.set(id, { cb, atMs: nowMs + ms });
-      return id as unknown as ReturnType<typeof setTimeout>;
+      return id;
     },
     clearTimeout(handle) {
-      tasks.delete(handle as unknown as number);
+      tasks.delete(handle);
     },
   };
 
@@ -36,7 +35,7 @@ function createFakeTimers() {
     adapter,
     advance(ms: number) {
       nowMs += ms;
-      for (const [id, task] of [...tasks.entries()]) {
+      for (const [id, task] of Array.from(tasks.entries())) {
         if (task.atMs <= nowMs) {
           tasks.delete(id);
           task.cb();
@@ -182,18 +181,14 @@ describe("EditorModel — CommandStack & Project Round-Trip (M3.1)", () => {
       updateFrameCommand({ corner_radius_px: 20 }),
       3000,
     );
-    cur = stack.execute(
-      cur,
-      updateFrameCommand({ corner_radius_px: 24 }),
-      4000,
-    );
+    stack.execute(cur, updateFrameCommand({ corner_radius_px: 24 }), 4000);
     expect(stack.depth()).toBe(3);
   });
 
   it("debounces rapid edits, supports immediate flush, and handles in-flight edits", async () => {
     const timers = createFakeTimers();
-    const saved: ProjectFile[] = [];
-    const statuses: AutosaveStatus[] = [];
+    const saved: Array<ProjectFile> = [];
+    const statuses: Array<AutosaveStatus> = [];
 
     const gate: { resolve?: () => void } = {};
     const saveFn = vi.fn(async (proj: ProjectFile) => {
@@ -241,7 +236,8 @@ describe("EditorModel — CommandStack & Project Round-Trip (M3.1)", () => {
 
   it("serializes ProjectFile JSON matching Architecture §5 snake_case contract", () => {
     const proj = createSyntheticEditorWorkspace().project;
-    const roundTrip = JSON.parse(JSON.stringify(proj)) as ProjectFile;
+    const json = JSON.stringify(proj);
+    const roundTrip = JSON.parse(json) as ProjectFile;
     expect(roundTrip).toEqual(proj);
     expect(roundTrip.schema_version).toBe(1);
     expect(roundTrip.edits[0]).toHaveProperty("src_in_us");

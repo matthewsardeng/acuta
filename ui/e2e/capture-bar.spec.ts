@@ -48,25 +48,78 @@ test.describe("CaptureBar UX & UI", () => {
     await bar.micBtn.click();
     await expect(bar.micBtn).toHaveAttribute("aria-pressed", "false");
 
+    await bar.micPickerBtn.click();
+    const micPopover = page.getByRole("region", { name: "Select microphone" });
+    await expect(micPopover).toBeVisible();
+    await micPopover.getByRole("button", { name: /Microphone/i }).click();
+    await expect(micPopover).toBeHidden();
+    await expect(bar.micPickerBtn).toBeFocused();
+    await expect(bar.micBtn).toHaveAttribute("aria-pressed", "true");
+
     await expect(bar.systemBtn).toHaveAttribute("aria-pressed", "true");
     await bar.systemBtn.click();
     await expect(bar.systemBtn).toHaveAttribute("aria-pressed", "false");
 
-    const countdownBtn = page.getByRole("button", {
-      name: /Countdown timer/i,
-    });
-    await expect(countdownBtn).toHaveText("0s");
-    await countdownBtn.click();
-    await expect(countdownBtn).toHaveText("3s");
-    await countdownBtn.click();
-    await expect(countdownBtn).toHaveText("5s");
-    await countdownBtn.click();
-    await expect(countdownBtn).toHaveText("0s");
+    await bar.speakerPickerBtn.click();
+    const speakerPopover = page.getByRole("region", { name: "Select speaker" });
+    await expect(speakerPopover).toBeVisible();
+    await speakerPopover.getByRole("button", { name: /Speakers/i }).click();
+    await expect(speakerPopover).toBeHidden();
+    await expect(bar.speakerPickerBtn).toBeFocused();
+    await expect(bar.systemBtn).toHaveAttribute("aria-pressed", "true");
 
-    await bar.hotkeyBtn.click();
-    await expect(bar.hotkeyBtn).toHaveAttribute("aria-pressed", "true");
+    await bar.settingsBtn.click();
+    const settingsPopover = page.getByRole("region", {
+      name: "Capture settings",
+    });
+    await expect(settingsPopover).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    const countdown3 = settingsPopover.getByRole("button", {
+      name: "Countdown 3s",
+    });
+    const countdown0 = settingsPopover.getByRole("button", {
+      name: "Countdown 0s",
+    });
+    await expect(countdown0).toHaveAttribute("aria-pressed", "true");
+    await countdown3.click();
+    await expect(countdown3).toHaveAttribute("aria-pressed", "true");
+    await countdown0.click();
+    await expect(countdown0).toHaveAttribute("aria-pressed", "true");
+
+    const pristineBtn = settingsPopover.getByRole("button", {
+      name: "Pristine",
+    });
+    const standardBtn = settingsPopover.getByRole("button", {
+      name: "Standard",
+    });
+    await pristineBtn.click();
+    await expect(pristineBtn).toHaveAttribute("aria-pressed", "true");
+    await standardBtn.click();
+    await expect(standardBtn).toHaveAttribute("aria-pressed", "true");
+
+    const startHotkeyBtn = settingsPopover.getByRole("button", {
+      name: "Configure start/stop hotkey",
+    });
+    await startHotkeyBtn.click();
+    await expect(startHotkeyBtn).toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("Escape");
-    await expect(bar.hotkeyBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(startHotkeyBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(settingsPopover).toBeVisible();
+
+    const pauseHotkeyBtn = settingsPopover.getByRole("button", {
+      name: "Configure pause/resume hotkey",
+    });
+    await pauseHotkeyBtn.click();
+    await expect(pauseHotkeyBtn).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    await expect(pauseHotkeyBtn).toHaveAttribute("aria-pressed", "false");
+
+    await page.keyboard.press("Escape");
+    await expect(settingsPopover).toBeHidden();
+    await expect(bar.settingsBtn).toBeFocused();
+
+    await expect(bar.editorBtn).toBeVisible();
 
     await bar.recordBtn.click();
     const stopBtn = page.getByRole("button", { name: "Stop recording" });
@@ -130,7 +183,7 @@ test.describe("CaptureBar UX & UI", () => {
         __MOCK_TAURI_EMIT__: (ev: string, payload: unknown) => void;
       };
       w.__MOCK_TAURI_EMIT__("recorder://recording-completed", {
-        folder: "C:\\Recordings\\rec_demo",
+        folder: String.raw`C:\Recordings\rec_demo`,
         active_duration_ms: 4200,
         segments: [{ index: 0, start_us: 0, end_us: 4_200_000 }],
         dropped_frames: 0,
@@ -147,14 +200,137 @@ test.describe("CaptureBar UX & UI", () => {
       page.getByRole("button", { name: "Open folder" }),
     ).toBeVisible();
 
+    await bar.micPickerBtn.click();
+    const micPopover = page.getByRole("region", { name: "Select microphone" });
+    await expect(micPopover).toBeVisible();
+    await micPopover
+      .getByRole("button", { name: /Headset Microphone/i })
+      .click();
+    await expect(micPopover).toBeHidden();
+
+    await bar.editorBtn.click();
+
     const invokedCmds = await page.evaluate(() => {
       const w = window as unknown as {
-        __MOCK_TAURI_INVOKED__: Array<{ cmd: string }>;
+        __MOCK_TAURI_INVOKED__: Array<{
+          cmd: string;
+          args?: Record<string, unknown>;
+        }>;
       };
-      return w.__MOCK_TAURI_INVOKED__.map((x) => x.cmd);
+      return w.__MOCK_TAURI_INVOKED__;
     });
-    expect(invokedCmds).toContain("open_windows_mic_settings");
-    expect(invokedCmds).toContain("dismiss_first_run_guidance");
+    const cmdNames = invokedCmds.map((x) => x.cmd);
+    expect(cmdNames).toContain("open_windows_mic_settings");
+    expect(cmdNames).toContain("dismiss_first_run_guidance");
+    expect(cmdNames).toContain("open_editor_window");
+    const updateCall = invokedCmds.find((x) => x.cmd === "update_settings");
+    expect(
+      (updateCall?.args?.next as { mic_device_id?: string } | undefined)
+        ?.mic_device_id,
+    ).toBe("headset-mic");
+
+    guard.assertZeroErrors();
+  });
+
+  test("handles worst-case break-ui data, keyboard roving, outside-click dismissal, and missing mic recovery at 780x320", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 780, height: 320 });
+    const guard = attachErrorGuards(page);
+    const longWinTitle =
+      "Aleksandra Wiśniewska-Kowalczyk — Quarterly_Architecture_Review_v12_final_export.pdf — Visual Studio Code";
+    const longSpeakerName =
+      "Headphones (Sony WH-1000XM5 Hands-Free AG Audio High-Definition Bluetooth Stereo Endpoint)";
+
+    await installMockTauri(page, {
+      firstRunCompleted: true,
+      initialMicDeviceId: "removed-usb-mic",
+      sourcesOverride: {
+        windows: [
+          {
+            hwnd: 2020,
+            title: longWinTitle,
+            process_name: "Code.exe",
+            pid: 4040,
+            bounds_px: { x: 0, y: 0, width: 3840, height: 2160 },
+            monitor_id: String.raw`\\.\DISPLAY1`,
+            is_minimized: false,
+          },
+        ],
+        mic_devices: [],
+        system_devices: [
+          { id: "long-spk", name: longSpeakerName, is_default: true },
+        ],
+      },
+      failStartRecording: String.raw`Failed to open C:\Users\aleksandra.wisniewska\Documents\Recordings\2026-12-07\screen_capture_segment_001.mp4`,
+    });
+
+    const bar = new CaptureBarPage(page);
+    await bar.goto();
+    await assertNoHorizontalOverflow(page);
+
+    // Keyboard roving across Capture Source fieldset
+    await bar.displayBtn.focus();
+    await expect(bar.displayBtn).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(bar.windowBtn).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(bar.regionBtn).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(bar.displayBtn).toBeFocused();
+
+    // Long window title truncates cleanly with full-value tooltip and zero overflow
+    await bar.windowBtn.click();
+    const windowPopover = page.getByRole("region", { name: "Select window" });
+    await expect(windowPopover).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+    const winItem = windowPopover.locator(".popover-item").first();
+    await expect(winItem).toHaveAttribute(
+      "title",
+      `${longWinTitle} (Code.exe)`,
+    );
+
+    // Outside-click closes open popover
+    await page.locator(".shell__meta").click();
+    await expect(windowPopover).toBeHidden();
+
+    // Missing mic + disconnected saved device shows note + Mic Settings recovery button
+    await bar.micPickerBtn.click();
+    const micPopover = page.getByRole("region", { name: "Select microphone" });
+    await expect(micPopover).toBeVisible();
+    await expect(micPopover.locator(".popover-note")).toBeVisible();
+    await expect(
+      micPopover.getByRole("button", { name: "Mic Settings" }),
+    ).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+    await page.keyboard.press("Escape");
+
+    // Long speaker name truncates with tooltip and zero overflow
+    await bar.speakerPickerBtn.click();
+    const spkPopover = page.getByRole("region", { name: "Select speaker" });
+    await expect(spkPopover).toBeVisible();
+    await expect(
+      spkPopover.locator(".popover-item[data-device-id='long-spk']"),
+    ).toHaveAttribute("title", longSpeakerName);
+    await assertNoHorizontalOverflow(page);
+    await page.keyboard.press("Escape");
+
+    // Settings popover moves focus inside on open and restores focus on Escape
+    await bar.settingsBtn.click();
+    const settingsPopover = page.getByRole("region", {
+      name: "Capture settings",
+    });
+    await expect(settingsPopover).toBeVisible();
+    await expect(settingsPopover.locator("button:focus")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(settingsPopover).toBeHidden();
+    await expect(bar.settingsBtn).toBeFocused();
+
+    // Unbreakable file path in error alert wraps cleanly without horizontal overflow
+    await bar.recordBtn.click();
+    const alert = page.getByRole("alert");
+    await expect(alert).toBeVisible();
+    await assertNoHorizontalOverflow(page);
 
     guard.assertZeroErrors();
   });

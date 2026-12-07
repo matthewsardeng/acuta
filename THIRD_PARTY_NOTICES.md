@@ -43,7 +43,7 @@ This file documents the third-party binaries, direct and notable transitive libr
 | `resvg` | `0.50.0` | Runtime (Native + WASM) | `Apache-2.0 OR MIT` | <https://github.com/linebender/resvg> |
 | `rgb` | `0.8.53` | Runtime | `MIT` | <https://github.com/kornelski/rust-rgb> |
 | `serde` | `1.0.229` | Runtime | `MIT OR Apache-2.0` | <https://github.com/serde-rs/serde> |
-| `serde_json` | `1.0.154` | Runtime | `MIT OR Apache-2.0` | <https://github.com/serde-rs/json> |
+| `serde_json` | `1.0.157` | Runtime | `MIT OR Apache-2.0` | <https://github.com/serde-rs/json> |
 | `sha2` | `0.11.3` | Runtime | `MIT OR Apache-2.0` | <https://github.com/RustCrypto/hashes> |
 | `tauri` | `2.13.0` | Runtime | `Apache-2.0 OR MIT` | <https://github.com/tauri-apps/tauri> |
 | `tauri-build` | `2.8.0` | Build | `Apache-2.0 OR MIT` | <https://github.com/tauri-apps/tauri> |
@@ -74,6 +74,7 @@ All remaining 375 transitive Windows x64 crates (including `bytemuck`, `rayon`, 
 
 | Component | Version | License | Notes |
 |---|---|---|---|
+| `@tauri-apps/api` | `2.13.0` | `Apache-2.0 OR MIT` | Official Tauri v2 frontend IPC/event/window API bindings |
 | `solid-js` | `1.9.20` | `MIT` | Reactive UI runtime (<https://github.com/solidjs/solid>); runtime transitive packages: `csstype` (`3.2.4`, `MIT`), `seroval` (`1.6.12`, `MIT`), `seroval-plugins` (`1.6.12`, `MIT`) |
 | `resvg` (WASM) | `0.50.0` | `Apache-2.0 OR MIT` | Compiled to `wasm32` for preview vector cursor atlas parity with native `crates/render` |
 | AMD FidelityFX FSR 1 (EASU / RCAS concepts) | `1.0` | `MIT` | Opt-in edge-adaptive upscaling pass in `shaders/common/compositor.wgsl` when the user enables upscaling beyond `Z_max` |
@@ -88,7 +89,7 @@ All 382 Windows x64 Rust crates, all UI runtime packages, and the bundled FFmpeg
 
 - **Permissive dependencies** (`MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Zlib`, `Unicode-3.0`, `CC0-1.0`, `0BSD`, `Unlicense`, `BlueOak-1.0.0`) are combined into the GPL-3.0 binary.
 - **Strong copyleft (`GPL-3.0-or-later`):** FFmpeg 8.0.1 and `imagequant` (`4.4.1`) are distributed under GPL-3.0 terms with full Corresponding Source availability per GPL-3.0 §6.
-- **AGPL-3.0 combination (`gifski 1.34.0`, `AGPL-3.0-or-later`):** Under **GPL-3.0 §13** and **AGPL-3.0 §13**, a GPL-3.0 work may be linked and combined with an AGPL-3.0 work into a single combined work; the GPL-3.0 terms continue to apply to Recorder and AGPL-3.0 §13 network-interaction terms apply to the combination if anyone modifies it and makes it available to users over a network. Recorder itself is a strictly local desktop application with no network server.
+- **AGPL-3.0 combination (`gifski 1.34.0`, `AGPL-3.0-or-later`):** Under **GPL-3.0 §13** and **AGPL-3.0 §13**, a GPL-3.0 work may be linked and combined with an AGPL-3.0 work into a single combined work; the GPL-3.0 terms continue to apply to Acuta and AGPL-3.0 §13 network-interaction terms apply to the combination if anyone modifies it and makes it available to users over a network. Acuta itself is a strictly local desktop application with no network server.
 - **Weak file-level copyleft (`MPL-2.0`):** `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, and `selectors` are combined into a GPL-3.0 Larger Work as permitted by **MPL-2.0 §3.3**.
 
 ### Bundled Compliance Artifacts
@@ -103,14 +104,14 @@ Every Windows NSIS and WiX MSI installer packages the following verbatim complia
 ### Corresponding Source & Reproducibility (GPL-3.0 §6)
 To reproduce an equivalent Windows x64 binary distribution from Corresponding Source:
 
-1. Check out the matching release tag from <https://github.com/matthewsardeng/recorder>.
+1. Check out the matching release tag from <https://github.com/matthewsardeng/acuta>.
 2. Run `powershell -File tools/vendor-ffmpeg.ps1 -Version 8.0.1` (verifies SHA-256 `e4a40b46e3a3f3e5f2ed28352bd1fd6c733ae3808a8743682ef7f0d4e20c7d51`).
 3. Run `pnpm --dir ui install --frozen-lockfile` and `pnpm --dir ui build`.
-4. Run `cargo tauri build` (Cargo locks exact crate versions via `Cargo.lock`).
+4. Run `Push-Location crates/app; pnpm dlx @tauri-apps/cli@2 build --bundles nsis msi; Pop-Location` (Cargo locks exact crate versions via `Cargo.lock`).
 
 ### Redistribution Checklist
-Anyone redistributing Recorder binaries (unmodified or modified) must:
+Anyone redistributing Acuta binaries (unmodified or modified) must:
 
 - Retain the `licenses/` directory intact alongside the executable and `ffmpeg/bin/` DLLs.
 - Preserve all copyright notices, GPL-3.0 notices, and prominent change notices on any modified files (GPL-3.0 §5(a)).
-- Provide Corresponding Source (or a valid written offer under GPL-3.0 §6) for Recorder and all bundled GPL/AGPL components (`FFmpeg`, `gifski`, `imagequant`).
+- Provide Corresponding Source (or a valid written offer under GPL-3.0 §6) for Acuta and all bundled GPL/AGPL components (`FFmpeg`, `gifski`, `imagequant`).

@@ -482,7 +482,7 @@ pub fn list_recent_recordings(recordings_root: &Path, limit: usize) -> Vec<Recor
             .unwrap_or((0, 0));
 
         items.push(RecordingFolderSummary {
-            folder: dir.to_string_lossy().into_owned(),
+            folder: crate::export_manager::format_path_for_explorer(&dir),
             name: entry.file_name().to_string_lossy().into_owned(),
             active_duration_ms,
             has_video,
@@ -597,7 +597,7 @@ pub fn load_debug_session(
     }
 
     Ok(TelemetryDebugSession {
-        folder: valid_dir.to_string_lossy().into_owned(),
+        folder: crate::export_manager::format_path_for_explorer(&valid_dir),
         media_url,
         has_telemetry,
         frame_rate_hint,
@@ -671,7 +671,7 @@ pub fn load_preview_index(
     }
 
     Ok(PreviewIndexPayload {
-        recording_folder: valid_dir.to_string_lossy().into_owned(),
+        recording_folder: crate::export_manager::format_path_for_explorer(&valid_dir),
         is_proxy,
         proxy_status,
         codec: demuxed.codec,
@@ -746,6 +746,9 @@ mod tests {
 
         let registry = MediaRegistry::default();
         let session = load_debug_session(&rec, &root, &registry).unwrap();
+        let listed = list_recent_recordings(&root, 10);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(session.folder, listed[0].folder);
         assert!(session.has_telemetry);
         assert_eq!(session.frame_rate_hint, 60.0);
         assert_eq!(session.timeline.move_t_us, vec![10_000]);

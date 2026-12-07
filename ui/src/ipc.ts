@@ -1,3 +1,6 @@
+import { invoke as tauriInvoke, isTauri } from "@tauri-apps/api/core";
+import { listen as tauriListen } from "@tauri-apps/api/event";
+
 export interface RectPx {
   x: number;
   y: number;
@@ -21,7 +24,7 @@ export interface DisplayInfo {
   dpi: number;
   dpi_scale: number;
   refresh_hz: DisplayRefreshRate;
-  supported_hz: DisplayRefreshRate[];
+  supported_hz: Array<DisplayRefreshRate>;
   hdr_active: boolean;
 }
 
@@ -42,10 +45,10 @@ export interface AudioDeviceInfo {
 }
 
 export interface CaptureSourcesSnapshot {
-  displays: DisplayInfo[];
-  windows: WindowInfo[];
-  mic_devices: AudioDeviceInfo[];
-  system_devices: AudioDeviceInfo[];
+  displays: Array<DisplayInfo>;
+  windows: Array<WindowInfo>;
+  mic_devices: Array<AudioDeviceInfo>;
+  system_devices: Array<AudioDeviceInfo>;
 }
 
 export interface EncoderProfileSummary {
@@ -55,12 +58,24 @@ export interface EncoderProfileSummary {
   pristine_available: boolean;
 }
 
+export interface CapturePreferences {
+  target: StartTargetRequest | null;
+  fps_cap: number | null;
+  record_mic: boolean;
+  record_system: boolean;
+  quality_mode?: "standard" | "pristine";
+}
+
 export interface AppSettings {
   global_hotkey: string;
+  pause_hotkey: string;
   countdown_seconds: number;
   recordings_dir: string;
   show_debug_stats: boolean;
   first_run_completed?: boolean;
+  mic_device_id?: string | null;
+  system_device_id?: string | null;
+  capture_prefs?: CapturePreferences;
 }
 
 export interface FirstRunGuidance {
@@ -91,6 +106,7 @@ export type PreflightNoticeKind =
   | "hdr_sdr_tonemap"
   | "elevated_window"
   | "drm_protected"
+  | "window_unavailable"
   | "throughput_exceeded";
 
 export interface PreflightNotice {
@@ -117,7 +133,7 @@ export interface DiskSpaceStatus {
 export interface PreflightReport {
   disk: DiskSpaceStatus;
   throughput?: ThroughputAdvisory;
-  notices: PreflightNotice[];
+  notices: Array<PreflightNotice>;
   can_start: boolean;
 }
 
@@ -131,6 +147,8 @@ export interface StartRecordingRequest {
   fps_cap: number | null;
   record_mic: boolean;
   record_system: boolean;
+  mic_device_id?: string | null;
+  system_device_id?: string | null;
   quality_mode?: "standard" | "pristine";
   include_cursor_for_debug?: boolean;
 }
@@ -161,6 +179,7 @@ export interface RecordingStatusPayload {
   segment_count: number;
   folder?: string;
   auto_stop_reason?: string;
+  warnings?: Array<string>;
   diagnostics?: LiveDiagnostics;
 }
 
@@ -174,12 +193,13 @@ export interface CompletedRecording {
   manifest_path: string;
   video_path: string;
   telemetry_path?: string;
-  segments: RecordingSegment[];
+  segments: Array<RecordingSegment>;
   active_duration_ms: number;
   frames_encoded: number;
   dropped_frames: number;
   audio_tracks: number;
   stop_reason?: string;
+  warnings?: Array<string>;
 }
 
 export type CaptureTargetKind = "display" | "window" | "region";
@@ -204,7 +224,7 @@ export interface ManifestMonitor {
   bounds_px: RectPx;
   dpi_scale: number;
   refresh_hz: DisplayRefreshRate;
-  supported_hz: number[];
+  supported_hz: Array<number>;
 }
 
 export interface ManifestWindow {
@@ -225,7 +245,7 @@ export interface RecordingManifestData {
   schema_version: number;
   qpc_freq: number;
   t0_qpc: number;
-  segments: RecordingSegment[];
+  segments: Array<RecordingSegment>;
   target?: CaptureTargetManifest;
   video?: {
     file: string;
@@ -313,17 +333,17 @@ export interface TelemetryTimelineData {
   qpc_freq: number;
   t0_qpc: number;
   duration_us: number;
-  move_t_us: number[];
-  move_x: number[];
-  move_y: number[];
-  buttons: TimedButton[];
-  derived_gestures: DerivedGesture[];
-  cursor_shapes: TimedCursorShape[];
+  move_t_us: Array<number>;
+  move_x: Array<number>;
+  move_y: Array<number>;
+  buttons: Array<TimedButton>;
+  derived_gestures: Array<DerivedGesture>;
+  cursor_shapes: Array<TimedCursorShape>;
   cursor_shape_defs: Record<string, CursorShapeDef>;
-  window_bounds: TimedWindowBounds[];
-  focus_rects: TimedFocusRect[];
-  caret_rects: TimedCaretRect[];
-  markers: TimedMarker[];
+  window_bounds: Array<TimedWindowBounds>;
+  focus_rects: Array<TimedFocusRect>;
+  caret_rects: Array<TimedCaretRect>;
+  markers: Array<TimedMarker>;
   heartbeats_count: number;
   unknown_records_skipped: number;
   recovered_cleanly: boolean;
@@ -423,7 +443,7 @@ export interface ZoomSegment {
 
 export interface ZoomSettings {
   auto: AutoZoomSettings;
-  segments: ZoomSegment[];
+  segments: Array<ZoomSegment>;
 }
 
 export interface GradientStop {
@@ -433,7 +453,7 @@ export interface GradientStop {
 
 export type FrameBackground =
   | { kind: "solid"; color: string }
-  | { kind: "gradient"; angle_deg: number; stops: GradientStop[] }
+  | { kind: "gradient"; angle_deg: number; stops: Array<GradientStop> }
   | { kind: "image"; path: string };
 
 export interface ShadowSettings {
@@ -480,7 +500,7 @@ export interface ExportSettings {
 export interface ProjectFile {
   schema_version: number;
   recording_path: string;
-  edits: EditRange[];
+  edits: Array<EditRange>;
   cursor: CursorSettings;
   zoom: ZoomSettings;
   frame: FrameSettings;
@@ -502,7 +522,7 @@ export interface EditorProjectWorkspace {
   media_url: string | null;
   frame_rate_hint: number;
   duration_us: number;
-  click_timestamps_us?: number[];
+  click_timestamps_us?: Array<number>;
   manifest: RecordingManifestData;
   project: ProjectFile;
   created_new: boolean;
@@ -547,8 +567,8 @@ export interface PreviewIndexPayload {
   frame_rate_hint: number;
   samples_base_url: string;
   sample_count: number;
-  samples: PreviewSampleMeta[];
-  audio_tracks: PreviewAudioTrack[];
+  samples: Array<PreviewSampleMeta>;
+  audio_tracks: Array<PreviewAudioTrack>;
 }
 
 export type ExportJobPhase =
@@ -607,51 +627,52 @@ interface TauriGlobal {
   };
 }
 
-interface TauriInternals {
-  invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
-}
-
 function getTauriGlobal(): TauriGlobal | undefined {
-  if (typeof window === "undefined") return undefined;
+  if (typeof window === "undefined") {
+    return undefined;
+  }
   return (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__;
 }
 
-function getTauriInternals(): TauriInternals | undefined {
-  if (typeof window === "undefined") return undefined;
-  return (window as unknown as { __TAURI_INTERNALS__?: TauriInternals })
-    .__TAURI_INTERNALS__;
-}
-
 export function isTauriRuntime(): boolean {
-  return Boolean(getTauriGlobal()?.core?.invoke || getTauriInternals()?.invoke);
+  if (typeof window === "undefined") {
+    return false;
+  }
+  return isTauri() || Boolean(getTauriGlobal()?.core?.invoke);
 }
 
 export async function invokeCommand<T>(
   cmd: string,
   args?: Record<string, unknown>,
 ): Promise<T> {
-  const fn = getTauriGlobal()?.core?.invoke ?? getTauriInternals()?.invoke;
-  if (!fn) {
-    throw new Error(`Tauri runtime unavailable for command '${cmd}'`);
+  if (typeof window !== "undefined" && isTauri()) {
+    return tauriInvoke<T>(cmd, args);
   }
-  return fn<T>(cmd, args);
+  const fallback = getTauriGlobal()?.core?.invoke;
+  if (fallback) {
+    return fallback<T>(cmd, args);
+  }
+  throw new Error(`Tauri runtime unavailable for command '${cmd}'`);
 }
 
 export async function listenEvent<T>(
   event: string,
   handler: (payload: T) => void,
 ): Promise<() => void> {
-  const listen = getTauriGlobal()?.event?.listen;
-  if (!listen) {
-    return () => {};
+  if (typeof window !== "undefined" && isTauri()) {
+    return tauriListen<T>(event, (ev) => handler(ev.payload));
   }
-  return listen<T>(event, (ev) => handler(ev.payload));
+  const fallback = getTauriGlobal()?.event?.listen;
+  if (fallback) {
+    return fallback<T>(event, (ev) => handler(ev.payload));
+  }
+  return () => {};
 }
 
 export const PREVIEW_FALLBACK_SOURCES: CaptureSourcesSnapshot = {
   displays: [
     {
-      id: "\\\\.\\DISPLAY1",
+      id: String.raw`\\.\DISPLAY1`,
       friendly_name: "Primary Display",
       hmonitor: 1,
       adapter_luid: [0, 1],
@@ -660,12 +681,12 @@ export const PREVIEW_FALLBACK_SOURCES: CaptureSourcesSnapshot = {
       work_area_px: { x: 0, y: 0, width: 2560, height: 1400 },
       dpi: 144,
       dpi_scale: 1.5,
-      refresh_hz: { num: 165000, den: 1000 },
+      refresh_hz: { num: 165_000, den: 1000 },
       supported_hz: [
-        { num: 60000, den: 1000 },
-        { num: 120000, den: 1000 },
-        { num: 144000, den: 1000 },
-        { num: 165000, den: 1000 },
+        { num: 60_000, den: 1000 },
+        { num: 120_000, den: 1000 },
+        { num: 144_000, den: 1000 },
+        { num: 165_000, den: 1000 },
       ],
       hdr_active: false,
     },
@@ -677,7 +698,7 @@ export const PREVIEW_FALLBACK_SOURCES: CaptureSourcesSnapshot = {
       process_name: "Code.exe",
       pid: 4000,
       bounds_px: { x: 120, y: 80, width: 1920, height: 1080 },
-      monitor_id: "\\\\.\\DISPLAY1",
+      monitor_id: String.raw`\\.\DISPLAY1`,
       is_minimized: false,
     },
   ],

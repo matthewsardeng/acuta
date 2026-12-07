@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import appCss from "../App.css?raw";
 import captureBarSrc from "../components/CaptureBar.tsx?raw";
+import captureNoticesSrc from "../components/capture/CaptureNotices.tsx?raw";
+import capturePopoversSrc from "../components/capture/CapturePopovers.tsx?raw";
+import captureSessionSrc from "../components/capture/createCaptureSession.ts?raw";
 import contextualInspectorSrc from "../components/ContextualInspector.tsx?raw";
 import editorShellSrc from "../components/EditorShell.tsx?raw";
 import exportDialogSrc from "../components/ExportDialog.tsx?raw";
@@ -22,7 +25,9 @@ interface Rgba {
 function parseTokens(css: string): Map<string, string> {
   const map = new Map<string, string>();
   const rootMatch = css.match(/:root\s*\{([^}]*)\}/);
-  if (!rootMatch) return map;
+  if (!rootMatch) {
+    return map;
+  }
   for (const match of rootMatch[1].matchAll(
     /(--[a-z0-9-]+)\s*:\s*([^;]+);/gi,
   )) {
@@ -92,7 +97,9 @@ describe("Design System Tokens & WCAG AA Contrast Audit", () => {
   it("meets WCAG 2.1 AA contrast (>= 4.5:1) on all text/surface pairs", () => {
     const fallbackBg = parseColor(tokens.get("--surface-fallback") ?? "");
     const micaWorstBg = parseColor("#222226");
-    const backdrops = [fallbackBg, micaWorstBg];
+    const whiteWallpaperBg = parseColor("#ffffff");
+    const darkBackdrops = [fallbackBg, micaWorstBg];
+    const backdrops = [fallbackBg, micaWorstBg, whiteWallpaperBg];
 
     const glass = parseColor(tokens.get("--surface-glass") ?? "");
     const glassElevated = parseColor(
@@ -111,6 +118,15 @@ describe("Design System Tokens & WCAG AA Contrast Audit", () => {
     const textOnAccent = parseColor(tokens.get("--text-on-accent") ?? "");
     const accentFg = parseColor(tokens.get("--accent-record-fg") ?? "");
 
+    for (const backdrop of darkBackdrops) {
+      expect(contrastRatio(textPrimary, backdrop)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(textSecondary, backdrop)).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(contrastRatio(textMuted, backdrop)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(accentFg, backdrop)).toBeGreaterThanOrEqual(4.5);
+    }
+
     for (const backdrop of backdrops) {
       const glassSurface = compositeOver(glass, backdrop);
       const elevatedSurface = compositeOver(glassElevated, backdrop);
@@ -118,7 +134,6 @@ describe("Design System Tokens & WCAG AA Contrast Audit", () => {
       const activeSurface = compositeOver(controlActive, glassSurface);
 
       for (const surface of [
-        backdrop,
         glassSurface,
         elevatedSurface,
         hoverSurface,
@@ -130,12 +145,10 @@ describe("Design System Tokens & WCAG AA Contrast Audit", () => {
         );
       }
 
-      expect(contrastRatio(textMuted, backdrop)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(textMuted, glassSurface)).toBeGreaterThanOrEqual(
         4.5,
       );
 
-      expect(contrastRatio(accentFg, backdrop)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(accentFg, glassSurface)).toBeGreaterThanOrEqual(4.5);
     }
 
@@ -153,6 +166,12 @@ describe("Design System Tokens & WCAG AA Contrast Audit", () => {
     expect(
       contrastRatio(recordFill, compositeOver(glass, fallbackBg)),
     ).toBeGreaterThanOrEqual(3.0);
+
+    const grey50 = parseColor(tokens.get("--grey-50") ?? "");
+    const grey100 = parseColor(tokens.get("--grey-100") ?? "");
+    const grey950 = parseColor(tokens.get("--grey-950") ?? "");
+    expect(contrastRatio(grey950, grey100)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(grey950, grey50)).toBeGreaterThanOrEqual(4.5);
 
     const accentSubtle = parseColor(tokens.get("--accent-record-subtle") ?? "");
     const grey800 = parseColor(tokens.get("--grey-800") ?? "");
@@ -200,13 +219,13 @@ describe("Design System Tokens & WCAG AA Contrast Audit", () => {
     }
   });
 
-  it("keeps all CSS transition/animation durations <= 200 ms and respects prefers-reduced-motion", () => {
+  it("keeps all CSS transition/animation durations <= 180 ms and respects prefers-reduced-motion", () => {
     for (const css of [tokensCss, iconsCss, appCss]) {
       for (const match of css.matchAll(/(\d+(?:\.\d+)?)(ms|s)\b/g)) {
         const value = Number(match[1]);
         const unit = match[2];
         const ms = unit === "s" ? value * 1000 : value;
-        expect(ms).toBeLessThanOrEqual(200);
+        expect(ms).toBeLessThanOrEqual(180);
       }
     }
     expect(tokensCss).toContain("@media (prefers-reduced-motion: reduce)");
@@ -223,6 +242,11 @@ describe("Design System Tokens & WCAG AA Contrast Audit", () => {
       /\.export-filename-input\s*\{[^}]*background:\s*var\(--grey-900\)/,
     );
     expect(appCss).toContain('input[type="file"]::file-selector-button');
+    expect(appCss).not.toContain("accent-color: var(--accent-record)");
+    expect(appCss).toContain('.bar-chip[aria-pressed="true"]');
+    expect(appCss).toContain(".bar-chip--export");
+    expect(appCss).toContain("overscroll-behavior: contain");
+    expect(appCss).toMatch(/\.export-dialog\s*\{[\s\S]*@starting-style/);
   });
 
   it("passes M5.3 keyboard workflow and ARIA invariants across all UI surfaces", () => {
@@ -240,12 +264,18 @@ describe("Design System Tokens & WCAG AA Contrast Audit", () => {
     expect(editorShellSrc).toContain('role="alert"');
     expect(editorShellSrc).toContain("<output");
 
-    expect(captureBarSrc).toContain("onPopoverKeyDown");
-    expect(captureBarSrc).toContain("closePopover(true)");
-    expect(captureBarSrc).toContain('aria-haspopup="listbox"');
-    expect(captureBarSrc).toContain('<h1 class="sr-only">');
-    expect(captureBarSrc).toContain("open_windows_mic_settings");
-    expect(captureBarSrc).toContain("dismiss_first_run_guidance");
+    const captureSurfaceSrc = [
+      captureBarSrc,
+      captureSessionSrc,
+      capturePopoversSrc,
+      captureNoticesSrc,
+    ].join("\n");
+    expect(captureSurfaceSrc).toContain("onPopoverKeyDown");
+    expect(captureSurfaceSrc).toContain("closePopover(true)");
+    expect(captureSurfaceSrc).toContain('aria-haspopup="listbox"');
+    expect(captureSurfaceSrc).toContain('<h1 class="sr-only">');
+    expect(captureSurfaceSrc).toContain("open_windows_mic_settings");
+    expect(captureSurfaceSrc).toContain("dismiss_first_run_guidance");
 
     expect(regionOverlaySrc).toContain("adjustRegionBoxByKey");
     expect(regionOverlaySrc).toContain(

@@ -58,7 +58,9 @@ function recorderWgslPlugin(): Plugin {
       return undefined;
     },
     load(id) {
-      if (id !== RESOLVED_VIRTUAL_SHADERS_ID) return undefined;
+      if (id !== RESOLVED_VIRTUAL_SHADERS_ID) {
+        return undefined;
+      }
       this.addWatchFile(preludePath);
       this.addWatchFile(compositorPath);
       const prelude = readFileSync(preludePath, "utf8");
@@ -112,7 +114,9 @@ function motionCoreWasmPlugin(): Plugin {
         );
         return `export const NATIVE_MOTION_PARITY = ${stdout.trim()};`;
       }
-      if (id !== RESOLVED_VIRTUAL_MOTION_WASM_ID) return undefined;
+      if (id !== RESOLVED_VIRTUAL_MOTION_WASM_ID) {
+        return undefined;
+      }
       if (!existsSync(wasmPath)) {
         execFileSync(
           "cargo",
@@ -169,7 +173,9 @@ function renderCursorWasmPlugin(): Plugin {
         );
         return `export const NATIVE_CURSOR_ATLAS_PARITY = ${stdout.trim()};`;
       }
-      if (id !== RESOLVED_VIRTUAL_RENDER_CURSOR_WASM_ID) return undefined;
+      if (id !== RESOLVED_VIRTUAL_RENDER_CURSOR_WASM_ID) {
+        return undefined;
+      }
       if (!existsSync(wasmPath)) {
         execFileSync(
           "cargo",

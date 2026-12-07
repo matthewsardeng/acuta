@@ -1,8 +1,5 @@
-import {
-  type BakedMotionTracks,
-  type CursorBakeInput,
-  MotionCoreWasm,
-} from "./motionCoreWasm";
+import { MotionCoreWasm } from "./motionCoreWasm";
+import type { BakedMotionTracks, CursorBakeInput } from "./motionCoreWasm";
 import type { MotionWorkerRequest, MotionWorkerResponse } from "./motionWorker";
 
 export class MotionWorkerClient {

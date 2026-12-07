@@ -5,7 +5,11 @@
   "windows": ["main", "region-overlay", "recording-pill", "editor", "debug-viewer"],
   "permissions": [
     "core:default",
+    "core:event:default",
     "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-close",
+    "core:window:allow-set-size",
     "updater:default"
   ]
 }

@@ -7,16 +7,21 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "lint": "biome check .",
+    "lint": "oxlint && biome format .",
     "test": "vitest run --environment node",
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
     "solid-js": "^1.9.5"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
+    "@cloudflare/oxlint-config": "^0.2.0",
     "@playwright/test": "^1.65.2",
+    "@types/node": "^26.6.11",
+    "oxlint": "^1.96.0",
+    "tsrs": "7.1.0-rc.1",
     "typescript": "^5.8.2",
     "vite": "^6.2.0",
     "vite-plugin-solid": "^2.11.2",

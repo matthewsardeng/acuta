@@ -4,6 +4,36 @@ All notable changes to **Acuta** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-08
+
+Production-hardened Windows x64 release of **Acuta** (`acuta.exe`), verified end-to-end on real Windows hardware via `tools/verify-acuta.mjs` against compiled release binaries and Windows NSIS/WiX MSI installers.
+
+### Changed & Hardened
+
+#### Binary Identity, Transparent Capture HUD & Lifecycle (P1.1)
+- **Native Binary Name (`acuta.exe`):** Renamed the desktop binary target to `acuta` (`acuta.exe`) across `crates/app/Cargo.toml`, bundle/updater configs, CI workflows, scripts, and tests.
+- **Zero-Box Frameless Capture HUD:** Removed DWM vibrancy (`apply_window_vibrancy`) from frameless `main` and `recording-pill` windows to eliminate opaque grey backdrop boxes, retaining native Mica on framed `editor` and `debug-viewer` windows.
+- **Dynamic Sizing & Explicit Window Controls:** Added tight idle window sizing (`<= 140px` logical height) that expands only when popovers or notices open, added explicit Editor, Minimize, and Close buttons to `CaptureBar.tsx`, and removed `WindowEvent::CloseRequested` `api.prevent_close()` so Taskbar "Close window" (`WM_CLOSE`), Alt+F4, and the Close button cleanly stop any active recording and exit with code 0.
+
+#### Recording Pipeline, IPC Hardening & Rust Global Shortcuts (P1.2 / P1.2b)
+- **Hardened Tauri v2 IPC:** Migrated `ui/src/ipc.ts` to `@tauri-apps/api` and scoped window permissions in `crates/app/capabilities/default.json`.
+- **Rust-Backed Global Shortcuts:** Moved Start/Stop and Pause/Resume global hotkey handling directly into Rust (`crates/app/src/hotkey.rs`) using persisted capture/audio preferences so hotkeys work reliably when the Capture Bar is unfocused, minimized, or hidden, with registration conflicts surfaced clearly.
+- **Graceful Audio Degradation & Region Lifecycle:** Hardened `crates/app/src/session.rs` so unavailable or denied mic/speaker devices degrade gracefully with a clear notice instead of aborting video capture. Replaced async region-overlay closing with immediate `overlay.destroy()` teardown to eliminate the `region-overlay` duplicate-label race, reverted `targetKind` on cancel when no region is selected, and hardened `.notice-row--critical` contrast on transparent surfaces.
+
+#### Split Audio Device Pickers, Window Filtering & Interactive Region Overlay (P1.3 / P1.4)
+- **Per-Device WASAPI Selection:** Added persisted `mic_device_id` and `system_device_id` fields across `StartRecordingRequest`, `AppSettings` (`settings.json`), and `DualAudioConfig`, paired with split quick-mute + chevron WASAPI device pickers with default badges and live refresh.
+- **Compact Capture Bar & Settings Popover:** Organized the Capture Bar into `[Display | Window | Region] | [Mic ▾] [Speaker ▾] | [FPS ▾] [Record] | [⚙] [Editor] [—] [×]` with Countdown (`0s/3s/5s`), Start/Stop & Pause/Resume hotkey editors, and Quality mode consolidated into the `⚙` Settings popover.
+- **Window Capture Filtering & Interactive Region Overlay:** Filtered Acuta's own windows, zero-size/cloaked UWP ghosts, and uncapturable tool windows in `crates/capture-win/src/window.rs` with live picker refresh, and upgraded `ui/src/components/RegionOverlay.tsx` with draggable corner/edge resize handles, re-drag adjustment, multi-DPI coordinate support, and explicit Confirm/Cancel controls.
+
+#### Anti-Slop Linting, Monochrome UI Redesign & Architecture Deepening (P2.1 / P3.1 / P3.2 / P4.1)
+- **Strict UI Linting (`@cloudflare/oxlint-config`):** Migrated `ui/` linting to `oxlint` + `@cloudflare/oxlint-config` (keeping Biome strictly for formatting) and enabled anti-slop rules across TypeScript and SolidJS code.
+- **Monochrome Precision-Instrument Design System:** Redesigned Capture Bar, Popovers, Region Overlay, Recording Pill, Editor Workspace, Timeline, Contextual Inspector, Export Dialog, and Telemetry Debug Viewer with calibrated obsidian surfaces, 1px specular borders, high-contrast keyboard focus rings, and `prefers-reduced-motion`-aware transitions; verified end-to-end record → Editor preview/scrub → trim/cut/zoom/undo-redo → Web MP4 & GIF export on real hardware.
+- **Modular Architecture:** Decomposed `crates/app/src/lib.rs`, `crates/app/src/session.rs`, and `ui/src/components/CaptureBar.tsx` into focused, clean-seam modules.
+
+#### Release Packaging & Security Sign-Off (P5.1)
+- **Windows Installers & Installed-Binary Verification:** Built release NSIS (`Acuta_1.0.0_x64-setup.exe`) and WiX MSI (`Acuta_1.0.0_x64_en-US.msi`) installers bundling `acuta.exe`, GPL-3.0 FFmpeg 8.0.1 shared DLLs (`ffmpeg/bin/`), and compliance notices (`licenses/`), verified full `verify-acuta --all` on `target\release\acuta.exe`, and smoke-tested the extracted MSI payload.
+- **Security Remediations & Audits:** Upgraded `serde_json` (`1.0.154 -> 1.0.157`) in `Cargo.lock` to remediate `RUSTSEC-2026-0649` and `RUSTSEC-2026-0650`; verified `gitleaks` (`0` leaks), `cargo audit` (`0` vulnerabilities), and `pnpm audit` (`0` vulnerabilities).
+
 ## [1.0.0-rc.1] - 2026-12-06 (Pre-release)
 
 Official Windows x64 pre-release of **Acuta** — a lightweight, high-FPS Windows desktop screen recorder and non-destructive video editor with no-blur zoom, distributed under **GPL-3.0-only**.

@@ -1,22 +1,35 @@
-import type { DisplayInfo, DisplayRefreshRate, RectPx } from "./ipc";
+import type {
+  AudioDeviceInfo,
+  DisplayInfo,
+  DisplayRefreshRate,
+  RectPx,
+} from "./ipc";
 
 export const COUNTDOWN_OPTIONS = [0, 3, 5] as const;
 
 export function rateToHz(rate: DisplayRefreshRate): number {
-  if (rate.den <= 0) return 60;
+  if (rate.den <= 0) {
+    return 60;
+  }
   return rate.num / rate.den;
 }
 
 export function formatHz(hz: number): string {
-  if (!Number.isFinite(hz) || hz <= 0) return "60 Hz";
+  if (!Number.isFinite(hz) || hz <= 0) {
+    return "60 Hz";
+  }
   if (Math.abs(hz - Math.round(hz)) < 0.005) {
     return `${Math.round(hz)} Hz`;
   }
   return `${hz.toFixed(2)} Hz`;
 }
 
-export function buildFpsOptions(display: DisplayInfo | undefined): number[] {
-  if (!display) return [60];
+export function buildFpsOptions(
+  display: DisplayInfo | undefined,
+): Array<number> {
+  if (!display) {
+    return [60];
+  }
   const nativeHz = Math.round(rateToHz(display.refresh_hz));
   const set = new Set<number>([nativeHz > 0 ? nativeHz : 60]);
   for (const r of display.supported_hz) {
@@ -44,20 +57,28 @@ export function formatElapsedMs(ms: number): string {
 }
 
 export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  if (!Number.isFinite(bytes) || bytes < 0) {
+    return "0 B";
+  }
   const gib = 1024 * 1024 * 1024;
   const mib = 1024 * 1024;
-  if (bytes >= gib) return `${(bytes / gib).toFixed(1)} GiB`;
+  if (bytes >= gib) {
+    return `${(bytes / gib).toFixed(1)} GiB`;
+  }
   return `${Math.round(bytes / mib)} MiB`;
 }
 
 export function formatDeliveredFps(fps: number): string {
-  if (!Number.isFinite(fps) || fps < 0) return "0.0 fps";
+  if (!Number.isFinite(fps) || fps < 0) {
+    return "0.0 fps";
+  }
   return `${fps.toFixed(1)} fps`;
 }
 
 export function formatLatencyMs(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return "0.0 ms";
+  if (!Number.isFinite(ms) || ms < 0) {
+    return "0.0 ms";
+  }
   return `${ms.toFixed(1)} ms`;
 }
 
@@ -66,10 +87,27 @@ export function formatDropsLabel(drops: number): string {
   return safe === 1 ? "1 drop" : `${safe} drops`;
 }
 
-export function nextCountdown(current: number): 0 | 3 | 5 {
-  if (current === 0) return 3;
-  if (current === 3) return 5;
-  return 0;
+export function formatDisplayName(
+  display: Pick<DisplayInfo, "friendly_name" | "is_primary">,
+): string {
+  const trimmed = display.friendly_name.trim();
+  const winDisplayMatch = trimmed.match(/^\\\\\.\\DISPLAY(\d+)$/i);
+  if (winDisplayMatch) {
+    return `Display ${winDisplayMatch[1]}`;
+  }
+  return trimmed || "Display";
+}
+
+export function resolveAudioDeviceLabel(
+  devices: Array<AudioDeviceInfo>,
+  selectedId: string | null,
+): string {
+  if (selectedId) {
+    const matched = devices.find((d) => d.id === selectedId);
+    return matched ? matched.name : "Disconnected device";
+  }
+  const defaultDev = devices.find((d) => d.is_default);
+  return defaultDev ? `System Default (${defaultDev.name})` : "System Default";
 }
 
 export function normalizeRegionSelection(
@@ -129,12 +167,22 @@ export function keyboardEventToHotkey(ev: {
   key: string;
   code?: string;
 }): string | null {
-  const mods: string[] = [];
-  if (ev.ctrlKey) mods.push("Ctrl");
-  if (ev.altKey) mods.push("Alt");
-  if (ev.shiftKey) mods.push("Shift");
-  if (ev.metaKey) mods.push("Win");
-  if (mods.length === 0) return null;
+  const mods: Array<string> = [];
+  if (ev.ctrlKey) {
+    mods.push("Ctrl");
+  }
+  if (ev.altKey) {
+    mods.push("Alt");
+  }
+  if (ev.shiftKey) {
+    mods.push("Shift");
+  }
+  if (ev.metaKey) {
+    mods.push("Win");
+  }
+  if (mods.length === 0) {
+    return null;
+  }
 
   const rawKey = ev.key;
   if (
@@ -159,7 +207,9 @@ export function keyboardEventToHotkey(ev: {
     main = rawKey.toUpperCase();
   }
 
-  if (!main) return null;
+  if (!main) {
+    return null;
+  }
   return [...mods, main].join("+");
 }
 
@@ -168,6 +218,168 @@ export interface CssRegionBox {
   top: number;
   width: number;
   height: number;
+}
+
+export type RegionResizeHandle =
+  | "nw"
+  | "n"
+  | "ne"
+  | "e"
+  | "se"
+  | "s"
+  | "sw"
+  | "w";
+
+export function physicalRectToCssBox(
+  rect: RectPx | null | undefined,
+  displayBounds: RectPx,
+  dpiScale: number,
+): CssRegionBox | null {
+  if (!rect || rect.width < 16 || rect.height < 16) {
+    return null;
+  }
+  const relLeft = rect.x - displayBounds.x;
+  const relTop = rect.y - displayBounds.y;
+  if (
+    relLeft < 0 ||
+    relTop < 0 ||
+    relLeft + rect.width > displayBounds.width ||
+    relTop + rect.height > displayBounds.height
+  ) {
+    return null;
+  }
+  const scale = Number.isFinite(dpiScale) && dpiScale > 0 ? dpiScale : 1;
+  return {
+    left: relLeft / scale,
+    top: relTop / scale,
+    width: rect.width / scale,
+    height: rect.height / scale,
+  };
+}
+
+export function clampRegionBox(
+  box: CssRegionBox,
+  viewportW: number,
+  viewportH: number,
+  minSizeCss = 16,
+): CssRegionBox {
+  const maxW = Math.max(minSizeCss, viewportW);
+  const maxH = Math.max(minSizeCss, viewportH);
+  const width = Math.max(minSizeCss, Math.min(maxW, box.width));
+  const height = Math.max(minSizeCss, Math.min(maxH, box.height));
+  const left = Math.max(0, Math.min(maxW - width, box.left));
+  const top = Math.max(0, Math.min(maxH - height, box.top));
+  return { left, top, width, height };
+}
+
+export function moveRegionBox(
+  origin: CssRegionBox,
+  dx: number,
+  dy: number,
+  viewportW: number,
+  viewportH: number,
+): CssRegionBox {
+  const maxW = Math.max(16, viewportW);
+  const maxH = Math.max(16, viewportH);
+  const width = Math.min(origin.width, maxW);
+  const height = Math.min(origin.height, maxH);
+  return {
+    left: Math.max(0, Math.min(maxW - width, origin.left + dx)),
+    top: Math.max(0, Math.min(maxH - height, origin.top + dy)),
+    width,
+    height,
+  };
+}
+
+export function resizeRegionBox(
+  origin: CssRegionBox,
+  handle: RegionResizeHandle,
+  dx: number,
+  dy: number,
+  viewportW: number,
+  viewportH: number,
+  minSizeCss = 16,
+): CssRegionBox {
+  const maxW = Math.max(minSizeCss, viewportW);
+  const maxH = Math.max(minSizeCss, viewportH);
+  let left = origin.left;
+  let top = origin.top;
+  let right = origin.left + origin.width;
+  let bottom = origin.top + origin.height;
+
+  if (handle.includes("w")) {
+    left = Math.max(0, Math.min(right - minSizeCss, origin.left + dx));
+  }
+  if (handle.includes("e")) {
+    right = Math.min(maxW, Math.max(left + minSizeCss, right + dx));
+  }
+  if (handle.includes("n")) {
+    top = Math.max(0, Math.min(bottom - minSizeCss, origin.top + dy));
+  }
+  if (handle.includes("s")) {
+    bottom = Math.min(maxH, Math.max(top + minSizeCss, bottom + dy));
+  }
+
+  return {
+    left,
+    top,
+    width: right - left,
+    height: bottom - top,
+  };
+}
+
+export function computeRegionDimsPosition(
+  box: CssRegionBox,
+  viewportW: number,
+  viewportH: number,
+  badgeW = 112,
+  badgeH = 26,
+): { left: number; top: number } {
+  const margin = 8;
+  const gap = 8;
+  const maxLeft = Math.max(margin, viewportW - badgeW - margin);
+  const left = Math.max(margin, Math.min(maxLeft, Math.round(box.left)));
+
+  if (box.top >= badgeH + gap + 6) {
+    return { left, top: Math.round(box.top - badgeH - gap) };
+  }
+  if (box.width >= badgeW + 24 && box.height >= badgeH + 24) {
+    return {
+      left: Math.max(margin, Math.min(maxLeft, Math.round(box.left + 8))),
+      top: Math.round(box.top + 8),
+    };
+  }
+  const belowTop = Math.min(
+    Math.max(margin, viewportH - badgeH - margin),
+    Math.round(box.top + box.height + gap),
+  );
+  return { left, top: belowTop };
+}
+
+export function computeRegionToolbarPosition(
+  box: CssRegionBox,
+  viewportW: number,
+  viewportH: number,
+  toolbarW = 196,
+  toolbarH = 36,
+): { left: number; top: number } {
+  const margin = 12;
+  const gap = 10;
+  const maxLeft = Math.max(margin, viewportW - toolbarW - margin);
+  const centeredLeft = box.left + box.width / 2 - toolbarW / 2;
+  const left = Math.max(margin, Math.min(maxLeft, Math.round(centeredLeft)));
+
+  const belowTop = box.top + box.height + gap;
+  const aboveTop = box.top - toolbarH - gap;
+  let top: number;
+  if (belowTop + toolbarH <= viewportH - margin) {
+    top = belowTop;
+  } else if (aboveTop >= margin) {
+    top = aboveTop;
+  } else {
+    top = Math.max(margin, box.top + box.height - toolbarH - gap);
+  }
+  return { left, top: Math.round(top) };
 }
 
 export function adjustRegionBoxByKey(

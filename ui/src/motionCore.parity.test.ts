@@ -3,8 +3,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CursorSettings } from "./ipc";
 import { MotionWorkerClient } from "./motionClient";
 import {
-  type CursorBakeConfig,
-  type CursorBakeInput,
   DEFAULT_CURSOR_BAKE_CONFIG,
   MotionCoreWasm,
   cursorSettingsToBakeConfig,
@@ -13,11 +11,12 @@ import {
   smoothnessToSpring,
   springToSmoothness,
 } from "./motionCoreWasm";
+import type { CursorBakeConfig, CursorBakeInput } from "./motionCoreWasm";
 
 function generateFuzzCase(seed: number): CursorBakeInput {
-  let state = (Math.imul(seed >>> 0, 0x9e3779b9) ^ 0xa5a55a5a) >>> 0;
+  let state = (Math.imul(seed >>> 0, 0x9e_37_79_b9) ^ 0xa5_a5_5a_5a) >>> 0;
   const nextU32 = (): number => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
     return state;
   };
 
@@ -34,9 +33,11 @@ function generateFuzzCase(seed: number): CursorBakeInput {
 
   for (let i = 0; i < moveCount; i += 1) {
     if (i > 0) {
-      const step = BigInt(4000 + ((nextU32() >>> 16) % 60000));
+      const step = BigInt(4000 + ((nextU32() >>> 16) % 60_000));
       curT = curT + step;
-      if (curT > maxT) curT = maxT;
+      if (curT > maxT) {
+        curT = maxT;
+      }
       if (Math.floor(i / 12) % 3 !== 2) {
         curX = Math.fround((nextU32() >>> 16) % 2560);
         curY = Math.fround((nextU32() >>> 16) % 1440);
@@ -52,7 +53,7 @@ function generateFuzzCase(seed: number): CursorBakeInput {
   const gapEndUs = new BigUint64Array(gapCount);
   for (let g = 0; g < gapCount; g += 1) {
     const base = (BigInt(g + 1) * maxT) / BigInt(gapCount + 2);
-    const span = BigInt(80000 + ((nextU32() >>> 16) % 250000));
+    const span = BigInt(80_000 + ((nextU32() >>> 16) % 250_000));
     gapStartUs[g] = base;
     gapEndUs[g] = base + span > maxT ? maxT : base + span;
   }
@@ -172,7 +173,7 @@ describe("motion-core native == WASM bit-identical parity & performance", () => 
 
     wasm.bakeCursorMotion(input);
 
-    const timings: number[] = [];
+    const timings: Array<number> = [];
     for (let i = 0; i < 5; i += 1) {
       timings.push(wasm.bakeCursorMotion(input).bakeMs);
     }

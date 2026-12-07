@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "feat/**"]
+    branches: [main, "feat/**", "hardening/**"]
   pull_request:
     branches: [main]
 
@@ -90,3 +90,14 @@ jobs:
           cargo test -p telemetry-win --test cursor_shape_capture --test focus_window_caret --test hook_stress_and_watchdog
           cargo check -p motion-core --target wasm32-unknown-unknown
           cargo check -p render --target wasm32-unknown-unknown
+
+      - name: Build standalone Windows binary (acuta.exe)
+        run: cargo build -p recorder-app --bin acuta --features tauri/custom-protocol
+
+      - name: Upload CI Windows binary (acuta.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: acuta-windows-ci-binary
+          path: target/debug/acuta.exe
+          retention-days: 7
+          if-no-files-found: error

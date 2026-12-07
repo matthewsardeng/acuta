@@ -24,7 +24,7 @@ export type InspectorPanelKind = EditorSelection["kind"];
 
 export function resolveInspectorPanel(
   selection: EditorSelection,
-  zoomSegments: readonly ZoomSegment[],
+  zoomSegments: ReadonlyArray<ZoomSegment>,
 ): InspectorPanelKind {
   if (selection.kind === "zoom_segment") {
     return zoomSegments.some((s) => s.id === selection.id)
@@ -80,15 +80,20 @@ export function createPatchProjectCommand(
 
 export function updateEditsCommand(
   label: string,
-  edits: readonly EditRange[],
+  edits: ReadonlyArray<EditRange>,
   mergeKey?: string,
 ): EditorCommand {
   const normalized = edits
-    .filter((e) => e.src_out_us > e.src_in_us)
-    .map((e) => ({
-      src_in_us: Math.max(0, Math.round(e.src_in_us)),
-      src_out_us: Math.max(1, Math.round(e.src_out_us)),
-    }))
+    .flatMap((e) =>
+      e.src_out_us > e.src_in_us
+        ? [
+            {
+              src_in_us: Math.max(0, Math.round(e.src_in_us)),
+              src_out_us: Math.max(1, Math.round(e.src_out_us)),
+            },
+          ]
+        : [],
+    )
     .sort((a, b) => a.src_in_us - b.src_in_us);
 
   return createPatchProjectCommand(
@@ -121,7 +126,9 @@ export function updateZoomSegmentCommand(
     label,
     (draft) => {
       const idx = draft.zoom.segments.findIndex((s) => s.id === id);
-      if (idx === -1) return;
+      if (idx === -1) {
+        return;
+      }
       draft.zoom.segments[idx] = {
         ...draft.zoom.segments[idx],
         ...structuredClone(patchCopy),
@@ -216,12 +223,12 @@ export function updateExportCommand(
 }
 
 export function mergeRegeneratedAutoSegments(
-  existing: readonly ZoomSegment[],
-  generatedAuto: readonly ZoomSegment[],
-): ZoomSegment[] {
-  const preserved = existing
-    .filter((s) => !(s.origin === "auto" && !s.edited))
-    .map((s) => structuredClone(s));
+  existing: ReadonlyArray<ZoomSegment>,
+  generatedAuto: ReadonlyArray<ZoomSegment>,
+): Array<ZoomSegment> {
+  const preserved = existing.flatMap((s) =>
+    s.origin === "auto" && !s.edited ? [] : [structuredClone(s)],
+  );
   const merged = [
     ...preserved,
     ...generatedAuto.map((s) => structuredClone(s)),
@@ -237,7 +244,7 @@ export function mergeRegeneratedAutoSegments(
 
 export function regenerateAutoZoomCommand(
   autoPatch: Partial<AutoZoomSettings>,
-  generatedAuto: readonly ZoomSegment[],
+  generatedAuto: ReadonlyArray<ZoomSegment>,
   label = "Regenerate auto-zoom",
   mergeKey?: string,
 ): EditorCommand {
@@ -264,8 +271,8 @@ interface HistoryEntry {
 }
 
 export class CommandStack {
-  private past: HistoryEntry[] = [];
-  private future: HistoryEntry[] = [];
+  private past: Array<HistoryEntry> = [];
+  private future: Array<HistoryEntry> = [];
   private revision = 0;
   private savedRevision = 0;
   private nextRevisionId = 1;
@@ -281,7 +288,7 @@ export class CommandStack {
     nowMs = Date.now(),
   ): ProjectFile {
     const next = command.execute(current);
-    const top = this.past[this.past.length - 1];
+    const top = this.past.at(-1);
 
     if (
       top &&
@@ -323,7 +330,9 @@ export class CommandStack {
 
   undo(current: ProjectFile): ProjectFile | null {
     const entry = this.past.pop();
-    if (!entry) return null;
+    if (!entry) {
+      return null;
+    }
     const prev = entry.command.undo(current);
     this.future.push(entry);
     this.revision = entry.revisionBefore;
@@ -332,7 +341,9 @@ export class CommandStack {
 
   redo(current: ProjectFile): ProjectFile | null {
     const entry = this.future.pop();
-    if (!entry) return null;
+    if (!entry) {
+      return null;
+    }
     const next = entry.command.execute(current);
     this.past.push(entry);
     this.revision = entry.revisionAfter;
@@ -348,15 +359,11 @@ export class CommandStack {
   }
 
   undoLabel(): string | null {
-    return this.past.length > 0
-      ? this.past[this.past.length - 1].command.label
-      : null;
+    return this.past.at(-1)?.command.label ?? null;
   }
 
   redoLabel(): string | null {
-    return this.future.length > 0
-      ? this.future[this.future.length - 1].command.label
-      : null;
+    return this.future.at(-1)?.command.label ?? null;
   }
 
   depth(): number {
@@ -457,7 +464,9 @@ export class DebouncedAutosaver {
   }
 
   private async runSaveLoop(): Promise<void> {
-    if (this.inFlight) return;
+    if (this.inFlight) {
+      return;
+    }
     this.inFlight = true;
     try {
       while (this.pending !== null) {
@@ -469,8 +478,8 @@ export class DebouncedAutosaver {
           if (this.pending === null) {
             this.setStatus("saved", null);
           }
-        } catch (err) {
-          this.setStatus("error", String(err));
+        } catch (error) {
+          this.setStatus("error", String(error));
           break;
         }
       }
@@ -480,7 +489,7 @@ export class DebouncedAutosaver {
   }
 }
 
-export function totalKeptDurationUs(edits: readonly EditRange[]): number {
+export function totalKeptDurationUs(edits: ReadonlyArray<EditRange>): number {
   return edits.reduce(
     (sum, range) => sum + Math.max(0, range.src_out_us - range.src_in_us),
     0,

@@ -9,18 +9,15 @@ import {
 } from "solid-js";
 import { AudioPlaybackEngine } from "../audioPlayback";
 import {
-  type DecodedCursorBitmap,
   RenderCursorAtlasWasm,
   VECTOR_CURSOR_VIEWBOX_PX,
   premultiplyStraightRgba,
   resolveActiveCursorShape,
 } from "../cursorAtlas";
+import type { DecodedCursorBitmap } from "../cursorAtlas";
 import {
-  type AutosaveStatus,
   CommandStack,
   DebouncedAutosaver,
-  type EditorCommand,
-  type EditorSelection,
   addZoomSegmentCommand,
   createSyntheticEditorWorkspace,
   regenerateAutoZoomCommand,
@@ -29,8 +26,12 @@ import {
   updateExportCommand,
   updateZoomSegmentCommand,
 } from "../editorModel";
+import type {
+  AutosaveStatus,
+  EditorCommand,
+  EditorSelection,
+} from "../editorModel";
 import {
-  type ExportPresetId,
   computeExportEtaMs,
   createIdleExportStatus,
   estimateExportFileSizeBytes,
@@ -38,29 +39,27 @@ import {
   getExportPreset,
   isExportActive,
 } from "../exportModel";
-import {
-  type AutoZoomSettings,
-  type EditorProjectWorkspace,
-  type ExportJobStatus,
-  type PreviewIndexPayload,
-  type ProjectFile,
-  type ProxyStatusEvent,
-  type RecordingFolderSummary,
-  type TelemetryDebugSession,
-  type TelemetryTimelineData,
-  invokeCommand,
-  isTauriRuntime,
-  listenEvent,
+import type { ExportPresetId } from "../exportModel";
+import { invokeCommand, isTauriRuntime, listenEvent } from "../ipc";
+import type {
+  AutoZoomSettings,
+  EditorProjectWorkspace,
+  ExportJobStatus,
+  PreviewIndexPayload,
+  ProjectFile,
+  ProxyStatusEvent,
+  RecordingFolderSummary,
+  TelemetryDebugSession,
+  TelemetryTimelineData,
 } from "../ipc";
 import { MotionWorkerClient } from "../motionClient";
 import {
-  type BakedMotionTracks,
-  type CursorBakeInput,
   MotionCoreWasm,
   cursorSettingsToBakeConfig,
   extractAutoZoomTriggersFromTimeline,
   sampleBakedMotionAtUs,
 } from "../motionCoreWasm";
+import type { BakedMotionTracks, CursorBakeInput } from "../motionCoreWasm";
 import {
   WebCodecsPreviewController,
   checkWebCodecsSupport,
@@ -69,12 +68,14 @@ import {
 import { formatTimecodeUs } from "../telemetryDebugModel";
 import { getClipTrimBounds, resolvePlaybackSourceTime } from "../timelineModel";
 import {
-  type CompositorCursorInput,
-  type CompositorRippleInput,
   WebGpuPreviewRenderer,
   computeEffectiveCursorPx,
   isCameraStaticHold,
   isWebGpuAvailable,
+} from "../webgpuPreview";
+import type {
+  CompositorCursorInput,
+  CompositorRippleInput,
 } from "../webgpuPreview";
 import {
   clampZoomScaleToLossless,
@@ -106,10 +107,7 @@ async function decodeImageUrlToRgba(
             width: w,
             height: h,
           });
-    const ctx = canvas.getContext("2d") as
-      | OffscreenCanvasRenderingContext2D
-      | CanvasRenderingContext2D
-      | null;
+    const ctx = canvas.getContext("2d");
     if (!ctx) {
       throw new Error("2D canvas context unavailable for image decode");
     }
@@ -128,9 +126,9 @@ async function decodeImageUrlToRgba(
 export function EditorShell() {
   const tauri = isTauriRuntime();
 
-  const [recordings, setRecordings] = createSignal<RecordingFolderSummary[]>(
-    [],
-  );
+  const [recordings, setRecordings] = createSignal<
+    Array<RecordingFolderSummary>
+  >([]);
   const [workspace, setWorkspace] = createSignal<EditorProjectWorkspace | null>(
     null,
   );
@@ -190,7 +188,9 @@ export function EditorShell() {
   const autosaver = new DebouncedAutosaver(
     async (nextProject) => {
       const ws = workspace();
-      if (!ws) return;
+      if (!ws) {
+        return;
+      }
       if (tauri) {
         await invokeCommand("save_editor_project", {
           projectPath: ws.project_path,
@@ -260,7 +260,9 @@ export function EditorShell() {
 
   const activeFrameBgColor = createMemo(() => {
     const bg = project()?.frame.background;
-    if (bg?.kind === "solid") return bg.color;
+    if (bg?.kind === "solid") {
+      return bg.color;
+    }
     return "#141416";
   });
 
@@ -284,7 +286,7 @@ export function EditorShell() {
       return {
         padding: `${pad}px`,
         "background-color": "#141416",
-        "background-image": `url("${bg.path.replaceAll('"', '\\"')}")`,
+        "background-image": `url("${bg.path.replaceAll('"', String.raw`\"`)}")`,
         "background-size": "cover",
         "background-position": "center",
       };
@@ -301,9 +303,13 @@ export function EditorShell() {
     hotspotY: number,
   ): DecodedCursorBitmap | null => {
     const existing = decodedCursorBitmaps.get(pngFile);
-    if (existing) return existing;
+    if (existing) {
+      return existing;
+    }
     const url = cursorBitmapUrls()[pngFile];
-    if (!url || pendingCursorBitmapFetches.has(pngFile)) return null;
+    if (!url || pendingCursorBitmapFetches.has(pngFile)) {
+      return null;
+    }
     pendingCursorBitmapFetches.add(pngFile);
     void decodeImageUrlToRgba(url, true)
       .then(({ width, height, rgba }) => {
@@ -338,7 +344,9 @@ export function EditorShell() {
   ) => {
     const cur = project();
     const ws = workspace();
-    if (!cur || !ws) return;
+    if (!cur || !ws) {
+      return;
+    }
     const nextAuto: AutoZoomSettings = { ...cur.zoom.auto, ...patch };
     const triggers = extractAutoZoomTriggersFromTimeline(
       telemetryTimeline(),
@@ -348,7 +356,9 @@ export function EditorShell() {
     );
     void getAutoZoomWasm().then((wasm) => {
       const latest = project();
-      if (!latest) return;
+      if (!latest) {
+        return;
+      }
       const generated = wasm.generateAutoZoomSegments(
         triggers,
         latest.zoom.segments,
@@ -365,7 +375,9 @@ export function EditorShell() {
 
   const dispatchCommand = (cmd: EditorCommand) => {
     const cur = project();
-    if (!cur) return;
+    if (!cur) {
+      return;
+    }
     const next = history.execute(cur, cmd);
     setProject(next);
     setHistoryTick((t) => t + 1);
@@ -374,9 +386,13 @@ export function EditorShell() {
 
   const performUndo = () => {
     const cur = project();
-    if (!cur) return;
+    if (!cur) {
+      return;
+    }
     const prev = history.undo(cur);
-    if (!prev) return;
+    if (!prev) {
+      return;
+    }
     setProject(prev);
     setHistoryTick((t) => t + 1);
     autosaver.schedule(prev);
@@ -384,9 +400,13 @@ export function EditorShell() {
 
   const performRedo = () => {
     const cur = project();
-    if (!cur) return;
+    if (!cur) {
+      return;
+    }
     const next = history.redo(cur);
-    if (!next) return;
+    if (!next) {
+      return;
+    }
     setProject(next);
     setHistoryTick((t) => t + 1);
     autosaver.schedule(next);
@@ -394,7 +414,9 @@ export function EditorShell() {
 
   const flushSave = async () => {
     const cur = project();
-    if (!cur) return;
+    if (!cur) {
+      return;
+    }
     await autosaver.flushNow(cur);
   };
 
@@ -470,7 +492,9 @@ export function EditorShell() {
       setUseWebGpuCanvas(true);
       await Promise.resolve();
       const canvas = webgpuCanvasRef;
-      if (!canvas) return;
+      if (!canvas) {
+        return;
+      }
       canvas.width = Math.max(1, Math.min(idx.width, 1920));
       canvas.height = Math.max(1, Math.min(idx.height, 1080));
 
@@ -664,8 +688,8 @@ export function EditorShell() {
           .catch(() => {});
       }
       await attachWebCodecsPipeline(ws.recording_folder, false);
-    } catch (err) {
-      setErrorMsg(String(err));
+    } catch (error) {
+      setErrorMsg(String(error));
     } finally {
       setLoading(false);
     }
@@ -696,21 +720,23 @@ export function EditorShell() {
 
     try {
       const list =
-        await invokeCommand<RecordingFolderSummary[]>("list_recordings");
+        await invokeCommand<Array<RecordingFolderSummary>>("list_recordings");
       setRecordings(list);
       const target = initialFolder?.trim() || list[0]?.folder;
       if (target) {
         await loadRecordingProject(target);
       }
-    } catch (err) {
-      setErrorMsg(String(err));
+    } catch (error) {
+      setErrorMsg(String(error));
     }
   };
 
   createEffect(() => {
     const p = project();
     const ws = workspace();
-    if (!p || !ws) return;
+    if (!p || !ws) {
+      return;
+    }
     const timeline = telemetryTimeline();
     const dims = sourceDims();
     const durationMs = Math.max(
@@ -885,7 +911,7 @@ export function EditorShell() {
           res.status === "end"
             ? getClipTrimBounds(edits, dur).trimInUs
             : res.sourceUs;
-        if (Math.abs(startUs - currentTimeUs()) > 1_000) {
+        if (Math.abs(startUs - currentTimeUs()) > 1000) {
           videoRef.currentTime = startUs / 1_000_000;
           setCurrentTimeUs(startUs);
         }
@@ -920,7 +946,9 @@ export function EditorShell() {
 
   const addManualZoomAtPlayhead = () => {
     const p = project();
-    if (!p) return;
+    if (!p) {
+      return;
+    }
     const total = durationUs();
     const startUs = Math.min(currentTimeUs(), Math.max(0, total - 1_500_000));
     const endUs = Math.min(total, startUs + 2_000_000);
@@ -964,7 +992,9 @@ export function EditorShell() {
   }) => {
     const ws = workspace();
     const curProject = project();
-    if (!ws || !curProject) return;
+    if (!ws || !curProject) {
+      return;
+    }
     setExportToast(null);
     await flushSave();
 
@@ -1069,8 +1099,8 @@ export function EditorShell() {
       try {
         const status = await invokeCommand<ExportJobStatus>("cancel_export");
         setExportStatus(status);
-      } catch (err) {
-        setErrorMsg(String(err));
+      } catch (error) {
+        setErrorMsg(String(error));
       }
       return;
     }
@@ -1085,10 +1115,12 @@ export function EditorShell() {
   };
 
   const revealExportOutput = async (outputPath: string) => {
-    if (!outputPath) return;
+    if (!outputPath) {
+      return;
+    }
     if (tauri) {
       await invokeCommand("reveal_export_output", { path: outputPath }).catch(
-        (err) => setErrorMsg(String(err)),
+        (error: unknown) => setErrorMsg(String(error)),
       );
       return;
     }
@@ -1103,16 +1135,22 @@ export function EditorShell() {
     }
     if (folder) {
       await invokeCommand("open_telemetry_debug_viewer", { folder }).catch(
-        (err) => setErrorMsg(String(err)),
+        (error: unknown) => setErrorMsg(String(error)),
       );
     }
   };
 
   const saveStatusLabel = createMemo(() => {
     const s = saveStatus();
-    if (s === "saving") return "Saving…";
-    if (s === "dirty") return "Unsaved";
-    if (s === "error") return "Save failed";
+    if (s === "saving") {
+      return "Saving…";
+    }
+    if (s === "dirty") {
+      return "Unsaved";
+    }
+    if (s === "error") {
+      return "Save failed";
+    }
     return "Saved";
   });
 
@@ -1125,7 +1163,9 @@ export function EditorShell() {
 
   createEffect(() => {
     const bg = project()?.frame.background;
-    if (!gpuRenderer) return;
+    if (!gpuRenderer) {
+      return;
+    }
     if (bg?.kind !== "image" || !bg.path.trim()) {
       if (loadedBgImageUrl !== null) {
         loadedBgImageUrl = null;
@@ -1135,7 +1175,9 @@ export function EditorShell() {
       return;
     }
     const rawPath = bg.path.trim();
-    if (rawPath === loadedBgImageUrl) return;
+    if (rawPath === loadedBgImageUrl) {
+      return;
+    }
     loadedBgImageUrl = rawPath;
     void (async () => {
       try {
@@ -1158,7 +1200,11 @@ export function EditorShell() {
           gpuRenderer.setBackgroundImage(rawPath, width, height, rgba);
           setBgImageReadyTick((n) => n + 1);
         }
-      } catch {}
+      } catch (error) {
+        if (loadedBgImageUrl === rawPath) {
+          setErrorMsg(String(error));
+        }
+      }
     })();
   });
 
@@ -1188,12 +1234,17 @@ export function EditorShell() {
     const unlisteners: Array<() => void> = [];
     if (tauri) {
       void listenEvent<string>("recorder://editor-open-recording", (folder) => {
+        void invokeCommand<Array<RecordingFolderSummary>>("list_recordings")
+          .then((list) => setRecordings(list))
+          .catch(() => {});
         void loadRecordingProject(folder);
       }).then((fn) => unlisteners.push(fn));
 
       void listenEvent<ProxyStatusEvent>("recorder://proxy-status", (ev) => {
         const ws = workspace();
-        if (!ws || ev.recording_folder !== ws.recording_folder) return;
+        if (!ws || ev.recording_folder !== ws.recording_folder) {
+          return;
+        }
         if (ev.status.state === "ready") {
           setProxyNotice(null);
           void attachWebCodecsPipeline(ws.recording_folder, true);
@@ -1216,9 +1267,13 @@ export function EditorShell() {
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (showExportDialog()) return;
+      if (showExportDialog()) {
+        return;
+      }
       const mod = e.ctrlKey || e.metaKey;
-      if (!mod) return;
+      if (!mod) {
+        return;
+      }
       const target = e.target instanceof HTMLElement ? e.target : null;
       const tag = target?.tagName;
       const isTextField =
@@ -1291,7 +1346,9 @@ export function EditorShell() {
               value={workspace()?.recording_folder ?? ""}
               onChange={(e) => {
                 const folder = e.currentTarget.value;
-                if (folder && tauri) void loadRecordingProject(folder);
+                if (folder && tauri) {
+                  void loadRecordingProject(folder);
+                }
               }}
             >
               <For each={recordings()}>
@@ -1318,30 +1375,32 @@ export function EditorShell() {
         </div>
 
         <div class="editor-toolbar__right">
-          <button
-            type="button"
-            class="bar-chip"
-            disabled={!canUndo()}
-            title={
-              undoLabel() ? `Undo ${undoLabel()} (Ctrl+Z)` : "Undo (Ctrl+Z)"
-            }
-            onClick={performUndo}
-          >
-            <UndoIcon size={20} />
-            <span>Undo</span>
-          </button>
-          <button
-            type="button"
-            class="bar-chip"
-            disabled={!canRedo()}
-            title={
-              redoLabel() ? `Redo ${redoLabel()} (Ctrl+Y)` : "Redo (Ctrl+Y)"
-            }
-            onClick={performRedo}
-          >
-            <RedoIcon size={20} />
-            <span>Redo</span>
-          </button>
+          <div class="editor-toolbar__history">
+            <button
+              type="button"
+              class="bar-chip"
+              disabled={!canUndo()}
+              title={
+                undoLabel() ? `Undo ${undoLabel()} (Ctrl+Z)` : "Undo (Ctrl+Z)"
+              }
+              onClick={performUndo}
+            >
+              <UndoIcon size={20} />
+              <span>Undo</span>
+            </button>
+            <button
+              type="button"
+              class="bar-chip"
+              disabled={!canRedo()}
+              title={
+                redoLabel() ? `Redo ${redoLabel()} (Ctrl+Y)` : "Redo (Ctrl+Y)"
+              }
+              onClick={performRedo}
+            >
+              <RedoIcon size={20} />
+              <span>Redo</span>
+            </button>
+          </div>
           <button
             type="button"
             class="bar-chip"
@@ -1452,6 +1511,9 @@ export function EditorShell() {
               <div class="editor-preview__frame" style={fallbackFrameBgStyle()}>
                 <div
                   class="editor-preview__content"
+                  classList={{
+                    "editor-preview__content--webgpu": useWebGpuCanvas(),
+                  }}
                   style={
                     useWebGpuCanvas()
                       ? { "border-radius": "0px", "box-shadow": "none" }

@@ -28,7 +28,9 @@ export interface WebCodecsSupportResult {
 }
 
 export function decodeBase64ToBytes(b64: string): Uint8Array {
-  if (!b64) return new Uint8Array(0);
+  if (!b64) {
+    return new Uint8Array(0);
+  }
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i += 1) {
@@ -38,10 +40,12 @@ export function decodeBase64ToBytes(b64: string): Uint8Array {
 }
 
 export function findSampleIndexAtTime(
-  samples: readonly PreviewSampleMeta[],
+  samples: ReadonlyArray<PreviewSampleMeta>,
   targetUs: number,
 ): number {
-  if (samples.length === 0) return -1;
+  if (samples.length === 0) {
+    return -1;
+  }
   const safeT = Math.max(0, targetUs);
   let lo = 0;
   let hi = samples.length;
@@ -57,9 +61,10 @@ export function findSampleIndexAtTime(
 }
 
 export function computeDecodePlan(
-  samples: readonly PreviewSampleMeta[],
+  samples: ReadonlyArray<PreviewSampleMeta>,
   lastDecodedIndex: number,
   targetIndex: number,
+  needsKeyframe = false,
 ): DecodePlan {
   if (samples.length === 0 || targetIndex < 0) {
     return { kind: "hit", startIndex: 0, endIndex: 0 };
@@ -75,6 +80,7 @@ export function computeDecodePlan(
 
   const targetMeta = samples[clampedTarget];
   if (
+    !needsKeyframe &&
     lastDecodedIndex >= 0 &&
     lastDecodedIndex < samples.length &&
     clampedTarget > lastDecodedIndex &&
@@ -96,23 +102,29 @@ export function computeDecodePlan(
 
 export function parseSampleBatchBinary(
   buffer: ArrayBuffer,
-): BinaryBatchSample[] {
-  if (buffer.byteLength < 4) return [];
+): Array<BinaryBatchSample> {
+  if (buffer.byteLength < 4) {
+    return [];
+  }
   const view = new DataView(buffer);
   const bytes = new Uint8Array(buffer);
   const count = view.getUint32(0, true);
-  const out: BinaryBatchSample[] = [];
+  const out: Array<BinaryBatchSample> = [];
   let off = 4;
 
   for (let i = 0; i < count; i += 1) {
-    if (off + 28 > buffer.byteLength) break;
+    if (off + 28 > buffer.byteLength) {
+      break;
+    }
     const index = view.getUint32(off, true);
     const flags = view.getUint8(off + 4);
     const ptsUs = Number(view.getBigUint64(off + 8, true));
     const durationUs = Number(view.getBigUint64(off + 16, true));
     const byteLen = view.getUint32(off + 24, true);
     off += 28;
-    if (off + byteLen > buffer.byteLength) break;
+    if (off + byteLen > buffer.byteLength) {
+      break;
+    }
     out.push({
       index,
       isKeyframe: (flags & 1) !== 0,
@@ -170,7 +182,9 @@ export async function checkWebCodecsSupport(
     if (hw.supported) {
       return { supported: true, hardware: true, needsProxy: false };
     }
-  } catch {}
+  } catch {
+    /* hardware probe unsupported */
+  }
 
   try {
     const sw = await VideoDecoder.isConfigSupported({
@@ -180,7 +194,9 @@ export async function checkWebCodecsSupport(
     if (sw.supported) {
       return { supported: true, hardware: false, needsProxy: false };
     }
-  } catch {}
+  } catch {
+    /* software probe unsupported */
+  }
 
   return {
     supported: false,
@@ -192,6 +208,7 @@ export async function checkWebCodecsSupport(
 
 export class WebCodecsPreviewController {
   private decoder: VideoDecoder | null = null;
+  private decoderNeedsKeyframe = true;
   private lastDecodedIndex = -1;
   private frameCache = new Map<number, VideoFrame>();
   private readonly maxCacheFrames = 4;
@@ -216,7 +233,7 @@ export class WebCodecsPreviewController {
     private readonly audio: AudioPlaybackEngine | null,
     private readonly onTimeUpdate?: (timeUs: number) => void,
     private readonly getCompositorParams?: () => CompositorFrameParams,
-    private readonly getEdits?: () => readonly EditRange[],
+    private readonly getEdits?: () => ReadonlyArray<EditRange>,
   ) {}
 
   async init(
@@ -242,6 +259,7 @@ export class WebCodecsPreviewController {
       optimizeForLatency: true,
     });
     this.decoder = decoder;
+    this.decoderNeedsKeyframe = true;
   }
 
   private handleDecodedFrame(frame: VideoFrame): void {
@@ -252,7 +270,7 @@ export class WebCodecsPreviewController {
     const ts = frame.timestamp;
     const isTarget =
       this.pendingTargetPtsUs < 0 ||
-      Math.abs(ts - this.pendingTargetPtsUs) <= 1_500;
+      Math.abs(ts - this.pendingTargetPtsUs) <= 1500;
 
     if (isTarget) {
       if (this.activeFrame && this.activeFrame !== frame) {
@@ -286,7 +304,9 @@ export class WebCodecsPreviewController {
     this.frameCache.set(index, frame);
     while (this.frameCache.size > this.maxCacheFrames) {
       const oldestKey = this.frameCache.keys().next().value;
-      if (oldestKey === undefined) break;
+      if (oldestKey === undefined) {
+        break;
+      }
       const old = this.frameCache.get(oldestKey);
       this.frameCache.delete(oldestKey);
       if (old && old !== this.activeFrame) {
@@ -296,7 +316,9 @@ export class WebCodecsPreviewController {
   }
 
   private renderCurrentFrame(isStatic: boolean): void {
-    if (!this.activeFrame || this.disposed) return;
+    if (!this.activeFrame || this.disposed) {
+      return;
+    }
     const params = this.getCompositorParams?.() ?? {};
     this.renderer.renderVideoFrame(
       this.activeFrame,
@@ -311,7 +333,9 @@ export class WebCodecsPreviewController {
   }
 
   async seekToUs(targetUs: number): Promise<void> {
-    if (this.disposed) return;
+    if (this.disposed) {
+      return;
+    }
     this.currentTimeUs = Math.max(
       0,
       Math.min(this.index.duration_us, Math.round(targetUs)),
@@ -339,7 +363,9 @@ export class WebCodecsPreviewController {
     isStatic: boolean,
   ): Promise<void> {
     const targetIdx = findSampleIndexAtTime(this.index.samples, targetUs);
-    if (targetIdx < 0 || !this.decoder) return;
+    if (targetIdx < 0 || !this.decoder) {
+      return;
+    }
 
     const cached = this.frameCache.get(targetIdx);
     if (cached) {
@@ -352,26 +378,37 @@ export class WebCodecsPreviewController {
       this.index.samples,
       this.lastDecodedIndex,
       targetIdx,
+      this.decoderNeedsKeyframe,
     );
     if (plan.kind === "hit") {
       this.renderCurrentFrame(isStatic);
       return;
     }
 
-    const totalNeeded = plan.endIndex - plan.startIndex + 1;
-    const chunks: BinaryBatchSample[] = [];
+    const chunks: Array<BinaryBatchSample> = [];
     let cursor = plan.startIndex;
     while (cursor <= plan.endIndex) {
       const count = Math.min(64, plan.endIndex - cursor + 1);
       const url = `${this.index.samples_base_url}?start=${cursor}&count=${count}`;
       const resp = await fetch(url);
-      if (!resp.ok) return;
+      if (!resp.ok) {
+        return;
+      }
       const batch = parseSampleBatchBinary(await resp.arrayBuffer());
-      if (batch.length === 0) break;
+      if (batch.length === 0) {
+        break;
+      }
       chunks.push(...batch);
       cursor += batch.length;
     }
-    if (chunks.length === 0 || this.disposed || !this.decoder) return;
+    if (
+      chunks.length === 0 ||
+      this.disposed ||
+      !this.decoder ||
+      this.decoder.state !== "configured"
+    ) {
+      return;
+    }
 
     const targetSample = this.index.samples[targetIdx];
     this.pendingTargetPtsUs = targetSample.pts_us;
@@ -380,7 +417,14 @@ export class WebCodecsPreviewController {
       this.pendingResolve = resolve;
     });
 
+    let decodedAnyKeyframe = false;
     for (const sample of chunks) {
+      if (this.decoder.state !== "configured") {
+        break;
+      }
+      if (sample.isKeyframe) {
+        decodedAnyKeyframe = true;
+      }
       this.decoder.decode(
         new EncodedVideoChunk({
           type: sample.isKeyframe ? "key" : "delta",
@@ -391,14 +435,41 @@ export class WebCodecsPreviewController {
       );
     }
 
-    if (plan.kind === "seek" || totalNeeded === 1) {
-      await this.decoder.flush();
+    if (decodedAnyKeyframe || !this.decoderNeedsKeyframe) {
+      this.decoderNeedsKeyframe = false;
     }
 
-    const decoded = await Promise.race([
-      framePromise,
-      new Promise<null>((r) => setTimeout(() => r(null), 1500)),
-    ]);
+    let decoded: VideoFrame | null;
+    if (isStatic || plan.kind === "seek") {
+      if (this.decoder.state === "configured") {
+        await this.decoder.flush();
+        this.decoderNeedsKeyframe = true;
+      }
+      decoded = await Promise.race([
+        framePromise,
+        new Promise<null>((r) => {
+          setTimeout(() => r(null), 1500);
+        }),
+      ]);
+    } else {
+      decoded = await Promise.race([
+        framePromise,
+        new Promise<null>((r) => {
+          setTimeout(() => r(null), 120);
+        }),
+      ]);
+      if (!decoded && this.decoder.state === "configured") {
+        await this.decoder.flush();
+        this.decoderNeedsKeyframe = true;
+        decoded = await Promise.race([
+          framePromise,
+          new Promise<null>((r) => {
+            setTimeout(() => r(null), 1500);
+          }),
+        ]);
+      }
+    }
+
     this.lastDecodedIndex = targetIdx;
     if (decoded) {
       this.cacheFrame(targetIdx, decoded);
@@ -407,7 +478,9 @@ export class WebCodecsPreviewController {
   }
 
   async play(): Promise<void> {
-    if (this.playing || this.disposed) return;
+    if (this.playing || this.disposed) {
+      return;
+    }
     const initialEdits = this.getEdits?.() ?? [];
     if (initialEdits.length > 0) {
       const startRes = resolvePlaybackSourceTime(
@@ -435,7 +508,9 @@ export class WebCodecsPreviewController {
     }
 
     const tick = () => {
-      if (!this.playing || this.disposed) return;
+      if (!this.playing || this.disposed) {
+        return;
+      }
       const audioTime = this.audio?.getCurrentTimeUs();
       const rawUs =
         audioTime !== null && audioTime !== undefined
@@ -504,7 +579,9 @@ export class WebCodecsPreviewController {
     if (this.decoder) {
       try {
         this.decoder.close();
-      } catch {}
+      } catch {
+        /* already closed */
+      }
       this.decoder = null;
     }
     for (const frame of this.frameCache.values()) {
@@ -514,7 +591,9 @@ export class WebCodecsPreviewController {
     if (this.activeFrame) {
       try {
         this.activeFrame.close();
-      } catch {}
+      } catch {
+        /* already closed */
+      }
       this.activeFrame = null;
     }
   }

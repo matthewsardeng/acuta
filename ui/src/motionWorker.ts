@@ -1,8 +1,5 @@
-import {
-  type BakedMotionTracks,
-  type CursorBakeInput,
-  MotionCoreWasm,
-} from "./motionCoreWasm";
+import { MotionCoreWasm } from "./motionCoreWasm";
+import type { BakedMotionTracks, CursorBakeInput } from "./motionCoreWasm";
 
 export interface MotionWorkerRequest {
   requestId: number;
@@ -26,32 +23,37 @@ function getWasm(): Promise<MotionCoreWasm> {
 
 const workerScope = self as unknown as {
   onmessage: ((event: MessageEvent<MotionWorkerRequest>) => void) | null;
-  postMessage(message: MotionWorkerResponse, transfer?: Transferable[]): void;
+  postMessage(
+    message: MotionWorkerResponse,
+    transfer?: Array<Transferable>,
+  ): void;
 };
 
-workerScope.onmessage = async (event: MessageEvent<MotionWorkerRequest>) => {
+workerScope.onmessage = (event: MessageEvent<MotionWorkerRequest>) => {
   const { requestId, input } = event.data;
-  try {
-    const wasm = await getWasm();
-    const tracks = wasm.bakeCursorMotion(input);
-    const transfer: Transferable[] = [
-      tracks.cursorX.buffer,
-      tracks.cursorY.buffer,
-      tracks.cursorAlpha.buffer,
-      tracks.cursorScale.buffer,
-      tracks.camCx.buffer,
-      tracks.camCy.buffer,
-      tracks.camZoom.buffer,
-      tracks.rippleProgress.buffer,
-      tracks.rippleAlpha.buffer,
-      tracks.rippleX.buffer,
-      tracks.rippleY.buffer,
-    ];
-    workerScope.postMessage({ requestId, tracks }, transfer);
-  } catch (err) {
-    workerScope.postMessage({
-      requestId,
-      error: err instanceof Error ? err.message : String(err),
-    });
-  }
+  void (async () => {
+    try {
+      const wasm = await getWasm();
+      const tracks = wasm.bakeCursorMotion(input);
+      const transfer: Array<Transferable> = [
+        tracks.cursorX.buffer,
+        tracks.cursorY.buffer,
+        tracks.cursorAlpha.buffer,
+        tracks.cursorScale.buffer,
+        tracks.camCx.buffer,
+        tracks.camCy.buffer,
+        tracks.camZoom.buffer,
+        tracks.rippleProgress.buffer,
+        tracks.rippleAlpha.buffer,
+        tracks.rippleX.buffer,
+        tracks.rippleY.buffer,
+      ];
+      workerScope.postMessage({ requestId, tracks }, transfer);
+    } catch (error) {
+      workerScope.postMessage({
+        requestId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  })();
 };

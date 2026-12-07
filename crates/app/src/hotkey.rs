@@ -1,36 +1,109 @@
+use crate::session::StartTargetRequest;
+use encode::QualityMode;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Shift+R";
+pub const DEFAULT_PAUSE_HOTKEY: &str = "Ctrl+Shift+P";
 pub const DEFAULT_COUNTDOWN_SECONDS: u8 = 0;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+fn default_pause_hotkey() -> String {
+    DEFAULT_PAUSE_HOTKEY.to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CapturePreferences {
+    #[serde(default)]
+    pub target: Option<StartTargetRequest>,
+    #[serde(default)]
+    pub fps_cap: Option<f64>,
+    #[serde(default = "default_true")]
+    pub record_mic: bool,
+    #[serde(default = "default_true")]
+    pub record_system: bool,
+    #[serde(default)]
+    pub quality_mode: QualityMode,
+}
+
+impl Default for CapturePreferences {
+    fn default() -> Self {
+        Self {
+            target: None,
+            fps_cap: None,
+            record_mic: true,
+            record_system: true,
+            quality_mode: QualityMode::Standard,
+        }
+    }
+}
+
+pub fn normalize_device_id(id: Option<String>) -> Option<String> {
+    id.and_then(|raw| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppSettings {
     pub global_hotkey: String,
+    #[serde(default = "default_pause_hotkey")]
+    pub pause_hotkey: String,
     pub countdown_seconds: u8,
     pub recordings_dir: String,
     #[serde(default)]
     pub show_debug_stats: bool,
     #[serde(default)]
     pub first_run_completed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mic_device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_device_id: Option<String>,
+    #[serde(default)]
+    pub capture_prefs: CapturePreferences,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             global_hotkey: DEFAULT_HOTKEY.to_string(),
+            pause_hotkey: DEFAULT_PAUSE_HOTKEY.to_string(),
             countdown_seconds: DEFAULT_COUNTDOWN_SECONDS,
             recordings_dir: default_recordings_dir().to_string_lossy().into_owned(),
             show_debug_stats: false,
             first_run_completed: false,
+            mic_device_id: None,
+            system_device_id: None,
+            capture_prefs: CapturePreferences::default(),
         }
     }
 }
 
 impl AppSettings {
     pub fn sanitize(mut self) -> Result<Self, String> {
-        let parsed = parse_hotkey(&self.global_hotkey)?;
-        self.global_hotkey = parsed.canonical();
+        let parsed_record = parse_hotkey(&self.global_hotkey)?;
+        self.global_hotkey = parsed_record.canonical();
+
+        if self.pause_hotkey.trim().is_empty() {
+            self.pause_hotkey = DEFAULT_PAUSE_HOTKEY.to_string();
+        }
+        let parsed_pause = parse_hotkey(&self.pause_hotkey)?;
+        if parsed_record == parsed_pause {
+            return Err(format!(
+                "Start/Stop and Pause/Resume hotkeys cannot both be '{}'",
+                parsed_record.canonical()
+            ));
+        }
+        self.pause_hotkey = parsed_pause.canonical();
+
         self.countdown_seconds = match self.countdown_seconds {
             0 | 3 | 5 => self.countdown_seconds,
             other => {
@@ -42,7 +115,21 @@ impl AppSettings {
         if self.recordings_dir.trim().is_empty() {
             self.recordings_dir = default_recordings_dir().to_string_lossy().into_owned();
         }
+        if let Some(fps) = self.capture_prefs.fps_cap {
+            if !fps.is_finite() || fps <= 0.0 {
+                self.capture_prefs.fps_cap = None;
+            }
+        }
+        self.mic_device_id = normalize_device_id(self.mic_device_id);
+        self.system_device_id = normalize_device_id(self.system_device_id);
         Ok(self)
+    }
+
+    pub fn hotkey_bindings(&self) -> Result<HotkeyBindings, String> {
+        Ok(HotkeyBindings {
+            toggle_record: parse_hotkey(&self.global_hotkey)?,
+            toggle_pause: parse_hotkey(&self.pause_hotkey)?,
+        })
     }
 
     pub fn load(path: &Path) -> Self {
@@ -102,9 +189,38 @@ pub const MOD_WIN_BIT: u32 = 0x0008;
 pub const MOD_NOREPEAT_BIT: u32 = 0x4000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeyAction {
+    ToggleRecord,
+    TogglePause,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HotkeySpec {
     pub modifiers: u32,
     pub vk: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HotkeyBindings {
+    pub toggle_record: HotkeySpec,
+    pub toggle_pause: HotkeySpec,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HotkeyRegistrationReport {
+    pub toggle_record_error: Option<String>,
+    pub toggle_pause_error: Option<String>,
+}
+
+impl HotkeyRegistrationReport {
+    pub fn combined_error(&self) -> Option<String> {
+        match (&self.toggle_record_error, &self.toggle_pause_error) {
+            (None, None) => None,
+            (Some(a), None) => Some(a.clone()),
+            (None, Some(b)) => Some(b.clone()),
+            (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+        }
+    }
 }
 
 impl HotkeySpec {
@@ -207,31 +323,39 @@ pub struct GlobalHotkeyManager {
 }
 
 impl GlobalHotkeyManager {
-    pub fn start<F>(initial: HotkeySpec, on_trigger: F) -> Result<Self, String>
+    pub fn start<F>(
+        initial: HotkeyBindings,
+        on_action: F,
+    ) -> Result<(Self, HotkeyRegistrationReport), String>
     where
-        F: Fn() + Send + 'static,
+        F: Fn(HotkeyAction) + Send + 'static,
     {
         #[cfg(target_os = "windows")]
         {
-            Ok(Self {
-                inner: win_impl::WinHotkeyHandle::start(initial, on_trigger)?,
-            })
+            let (inner, report) = win_impl::WinHotkeyHandle::start(initial, on_action)?;
+            Ok((Self { inner }, report))
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (initial, on_trigger);
-            Ok(Self {})
+            let _ = (initial, on_action);
+            Ok((Self {}, HotkeyRegistrationReport::default()))
         }
     }
 
-    pub fn rebind(&self, spec: HotkeySpec) -> Result<(), String> {
+    pub fn rebind(&self, bindings: HotkeyBindings) -> Result<(), String> {
+        if bindings.toggle_record == bindings.toggle_pause {
+            return Err(format!(
+                "Start/Stop and Pause/Resume hotkeys cannot both be '{}'",
+                bindings.toggle_record.canonical()
+            ));
+        }
         #[cfg(target_os = "windows")]
         {
-            self.inner.rebind(spec)
+            self.inner.rebind(bindings)
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = spec;
+            let _ = bindings;
             Ok(())
         }
     }
@@ -239,7 +363,9 @@ impl GlobalHotkeyManager {
 
 #[cfg(target_os = "windows")]
 mod win_impl {
-    use super::{HotkeySpec, MOD_NOREPEAT_BIT};
+    use super::{
+        HotkeyAction, HotkeyBindings, HotkeyRegistrationReport, HotkeySpec, MOD_NOREPEAT_BIT,
+    };
     use std::sync::mpsc;
     use std::sync::Mutex;
     use std::thread::{self, JoinHandle};
@@ -252,11 +378,12 @@ mod win_impl {
         GetMessageW, PeekMessageW, PostThreadMessageW, MSG, PM_NOREMOVE, WM_APP, WM_HOTKEY, WM_QUIT,
     };
 
-    const HOTKEY_ID: i32 = 0x5245;
+    const HOTKEY_ID_TOGGLE_RECORD: i32 = 0x5245;
+    const HOTKEY_ID_TOGGLE_PAUSE: i32 = 0x5246;
     const WM_REBIND_HOTKEY: u32 = WM_APP + 1;
 
     struct RebindCommand {
-        spec: HotkeySpec,
+        bindings: HotkeyBindings,
         reply: mpsc::Sender<Result<(), String>>,
     }
 
@@ -267,11 +394,14 @@ mod win_impl {
     }
 
     impl WinHotkeyHandle {
-        pub fn start<F>(initial: HotkeySpec, on_trigger: F) -> Result<Self, String>
+        pub fn start<F>(
+            initial: HotkeyBindings,
+            on_action: F,
+        ) -> Result<(Self, HotkeyRegistrationReport), String>
         where
-            F: Fn() + Send + 'static,
+            F: Fn(HotkeyAction) + Send + 'static,
         {
-            let (ready_tx, ready_rx) = mpsc::channel::<Result<u32, String>>();
+            let (ready_tx, ready_rx) = mpsc::channel::<(u32, HotkeyRegistrationReport)>();
             let rebind_slot: std::sync::Arc<Mutex<Option<RebindCommand>>> =
                 std::sync::Arc::new(Mutex::new(None));
             let rebind_clone = std::sync::Arc::clone(&rebind_slot);
@@ -286,17 +416,29 @@ mod win_impl {
                         let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
                     }
 
-                    let mut registered = false;
-                    let init_res = register_spec(initial);
-                    match init_res {
-                        Ok(()) => {
-                            registered = true;
-                            let _ = ready_tx.send(Ok(tid));
-                        }
-                        Err(err) => {
-                            let _ = ready_tx.send(Err(err));
-                        }
+                    let mut record_registered = false;
+                    let mut pause_registered = false;
+                    let mut report = HotkeyRegistrationReport::default();
+
+                    match register_spec(
+                        HOTKEY_ID_TOGGLE_RECORD,
+                        "Start/Stop",
+                        initial.toggle_record,
+                    ) {
+                        Ok(()) => record_registered = true,
+                        Err(err) => report.toggle_record_error = Some(err),
                     }
+
+                    match register_spec(
+                        HOTKEY_ID_TOGGLE_PAUSE,
+                        "Pause/Resume",
+                        initial.toggle_pause,
+                    ) {
+                        Ok(()) => pause_registered = true,
+                        Err(err) => report.toggle_pause_error = Some(err),
+                    }
+
+                    let _ = ready_tx.send((tid, report));
 
                     let mut current = initial;
                     loop {
@@ -305,30 +447,70 @@ mod win_impl {
                             break;
                         }
                         match msg.message {
-                            WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY_ID => {
-                                on_trigger();
+                            WM_HOTKEY => {
+                                let id = msg.wParam.0 as i32;
+                                if id == HOTKEY_ID_TOGGLE_RECORD {
+                                    on_action(HotkeyAction::ToggleRecord);
+                                } else if id == HOTKEY_ID_TOGGLE_PAUSE {
+                                    on_action(HotkeyAction::TogglePause);
+                                }
                             }
                             WM_REBIND_HOTKEY => {
                                 let cmd = rebind_clone.lock().ok().and_then(|mut g| g.take());
                                 if let Some(cmd) = cmd {
-                                    if registered {
-                                        unsafe {
-                                            let _ = UnregisterHotKey(None, HOTKEY_ID);
+                                    let prev_record = record_registered;
+                                    let prev_pause = pause_registered;
+
+                                    unregister_if(&mut record_registered, HOTKEY_ID_TOGGLE_RECORD);
+                                    unregister_if(&mut pause_registered, HOTKEY_ID_TOGGLE_PAUSE);
+
+                                    let rec_res = register_spec(
+                                        HOTKEY_ID_TOGGLE_RECORD,
+                                        "Start/Stop",
+                                        cmd.bindings.toggle_record,
+                                    );
+                                    record_registered = rec_res.is_ok();
+                                    let pause_res = register_spec(
+                                        HOTKEY_ID_TOGGLE_PAUSE,
+                                        "Pause/Resume",
+                                        cmd.bindings.toggle_pause,
+                                    );
+                                    pause_registered = pause_res.is_ok();
+
+                                    if rec_res.is_ok() && pause_res.is_ok() {
+                                        current = cmd.bindings;
+                                        let _ = cmd.reply.send(Ok(()));
+                                    } else {
+                                        unregister_if(
+                                            &mut record_registered,
+                                            HOTKEY_ID_TOGGLE_RECORD,
+                                        );
+                                        unregister_if(
+                                            &mut pause_registered,
+                                            HOTKEY_ID_TOGGLE_PAUSE,
+                                        );
+                                        if prev_record {
+                                            record_registered = register_spec(
+                                                HOTKEY_ID_TOGGLE_RECORD,
+                                                "Start/Stop",
+                                                current.toggle_record,
+                                            )
+                                            .is_ok();
                                         }
-                                        registered = false;
-                                    }
-                                    match register_spec(cmd.spec) {
-                                        Ok(()) => {
-                                            current = cmd.spec;
-                                            registered = true;
-                                            let _ = cmd.reply.send(Ok(()));
+                                        if prev_pause {
+                                            pause_registered = register_spec(
+                                                HOTKEY_ID_TOGGLE_PAUSE,
+                                                "Pause/Resume",
+                                                current.toggle_pause,
+                                            )
+                                            .is_ok();
                                         }
-                                        Err(err) => {
-                                            if register_spec(current).is_ok() {
-                                                registered = true;
-                                            }
-                                            let _ = cmd.reply.send(Err(err));
-                                        }
+                                        let err = [rec_res.err(), pause_res.err()]
+                                            .into_iter()
+                                            .flatten()
+                                            .collect::<Vec<_>>()
+                                            .join("; ");
+                                        let _ = cmd.reply.send(Err(err));
                                     }
                                 }
                             }
@@ -336,37 +518,36 @@ mod win_impl {
                         }
                     }
 
-                    if registered {
-                        unsafe {
-                            let _ = UnregisterHotKey(None, HOTKEY_ID);
-                        }
-                    }
+                    unregister_if(&mut record_registered, HOTKEY_ID_TOGGLE_RECORD);
+                    unregister_if(&mut pause_registered, HOTKEY_ID_TOGGLE_PAUSE);
                 })
                 .map_err(|e| format!("failed to spawn hotkey thread: {e}"))?;
 
-            let thread_id = match ready_rx.recv() {
-                Ok(Ok(tid)) => tid,
-                Ok(Err(err)) => {
-                    return Err(err);
-                }
-                Err(_) => return Err("hotkey thread exited unexpectedly".to_string()),
-            };
+            let (thread_id, report) = ready_rx
+                .recv()
+                .map_err(|_| "hotkey thread exited unexpectedly".to_string())?;
 
-            Ok(Self {
-                thread_id,
-                rebind_slot,
-                join: Some(join),
-            })
+            Ok((
+                Self {
+                    thread_id,
+                    rebind_slot,
+                    join: Some(join),
+                },
+                report,
+            ))
         }
 
-        pub fn rebind(&self, spec: HotkeySpec) -> Result<(), String> {
+        pub fn rebind(&self, bindings: HotkeyBindings) -> Result<(), String> {
             let (tx, rx) = mpsc::channel();
             {
                 let mut slot = self
                     .rebind_slot
                     .lock()
                     .map_err(|_| "hotkey lock poisoned".to_string())?;
-                *slot = Some(RebindCommand { spec, reply: tx });
+                *slot = Some(RebindCommand {
+                    bindings,
+                    reply: tx,
+                });
             }
             unsafe {
                 PostThreadMessageW(self.thread_id, WM_REBIND_HOTKEY, WPARAM(0), LPARAM(0))
@@ -388,11 +569,20 @@ mod win_impl {
         }
     }
 
-    fn register_spec(spec: HotkeySpec) -> Result<(), String> {
+    fn unregister_if(registered: &mut bool, id: i32) {
+        if *registered {
+            unsafe {
+                let _ = UnregisterHotKey(None, id);
+            }
+            *registered = false;
+        }
+    }
+
+    fn register_spec(id: i32, label: &str, spec: HotkeySpec) -> Result<(), String> {
         let mods = HOT_KEY_MODIFIERS(spec.modifiers | MOD_NOREPEAT_BIT);
-        unsafe { RegisterHotKey(None, HOTKEY_ID, mods, spec.vk) }.map_err(|e| {
+        unsafe { RegisterHotKey(None, id, mods, spec.vk) }.map_err(|e| {
             format!(
-                "failed to register global hotkey '{}': {e} (may already be in use)",
+                "failed to register {label} hotkey '{}': {e} (already in use by another app)",
                 spec.canonical()
             )
         })
@@ -430,36 +620,88 @@ mod tests {
     }
 
     #[test]
-    fn settings_round_trip_and_sanitize() {
+    fn settings_round_trip_sanitize_and_reject_duplicate_hotkeys() {
         let tmp = std::env::temp_dir().join(format!(
             "recorder_settings_test_{}.json",
             std::process::id()
         ));
         let settings = AppSettings {
             global_hotkey: "shift+ctrl+f10".to_string(),
+            pause_hotkey: "shift+ctrl+f9".to_string(),
             countdown_seconds: 3,
             recordings_dir: tmp.parent().unwrap().to_string_lossy().into_owned(),
             show_debug_stats: true,
             first_run_completed: true,
+            mic_device_id: Some("  {0.0.1.00000000}.{mic-guid}  ".to_string()),
+            system_device_id: Some("   ".to_string()),
+            capture_prefs: CapturePreferences {
+                target: Some(StartTargetRequest::Display {
+                    display_id: "\\\\.\\DISPLAY1".to_string(),
+                }),
+                fps_cap: Some(60.0),
+                record_mic: false,
+                record_system: true,
+                quality_mode: QualityMode::Standard,
+            },
         }
         .sanitize()
         .expect("sanitize settings");
         assert_eq!(settings.global_hotkey, "Ctrl+Shift+F10");
+        assert_eq!(settings.pause_hotkey, "Ctrl+Shift+F9");
+        assert_eq!(
+            settings.mic_device_id.as_deref(),
+            Some("{0.0.1.00000000}.{mic-guid}")
+        );
+        assert_eq!(settings.system_device_id, None);
 
         settings.save(&tmp).expect("save settings");
         let loaded = AppSettings::load(&tmp);
         let _ = std::fs::remove_file(&tmp);
         assert_eq!(loaded, settings);
+
+        let legacy_json = r#"{
+            "global_hotkey": "Ctrl+Shift+R",
+            "countdown_seconds": 0,
+            "recordings_dir": "C:\\Recordings"
+        }"#;
+        let legacy = serde_json::from_str::<AppSettings>(legacy_json)
+            .expect("deserialize legacy settings")
+            .sanitize()
+            .expect("sanitize legacy settings");
+        assert_eq!(legacy.mic_device_id, None);
+        assert_eq!(legacy.system_device_id, None);
+
+        let dup = AppSettings {
+            global_hotkey: "Ctrl+Shift+F10".to_string(),
+            pause_hotkey: "shift+ctrl+f10".to_string(),
+            ..AppSettings::default()
+        };
+        assert!(dup.sanitize().is_err());
     }
 
     #[cfg(target_os = "windows")]
     #[test]
-    fn global_hotkey_manager_starts_rebinds_and_stops_cleanly() {
-        let initial = parse_hotkey("Ctrl+Alt+Shift+F11").expect("initial hotkey");
-        let manager = GlobalHotkeyManager::start(initial, || {});
-        if let Ok(mgr) = manager {
-            let next = parse_hotkey("Ctrl+Alt+Shift+F12").expect("rebind hotkey");
-            mgr.rebind(next).expect("rebind should succeed");
+    fn global_hotkey_manager_starts_rebinds_detects_conflicts_and_stops_cleanly() {
+        let initial = HotkeyBindings {
+            toggle_record: parse_hotkey("Ctrl+Alt+Shift+F11").expect("initial record hotkey"),
+            toggle_pause: parse_hotkey("Ctrl+Alt+Shift+F10").expect("initial pause hotkey"),
+        };
+        let (mgr1, report1) =
+            GlobalHotkeyManager::start(initial, |_| {}).expect("start first hotkey manager");
+        if report1.combined_error().is_none() {
+            // A second manager trying to claim the same hotkeys must report conflicts without crashing.
+            let (_mgr2, report2) =
+                GlobalHotkeyManager::start(initial, |_| {}).expect("start conflicting manager");
+            assert!(
+                report2.combined_error().is_some(),
+                "expected conflict error when hotkeys are already registered"
+            );
+
+            let next = HotkeyBindings {
+                toggle_record: parse_hotkey("Ctrl+Alt+Shift+F12").expect("rebind record hotkey"),
+                toggle_pause: parse_hotkey("Ctrl+Alt+Shift+F9").expect("rebind pause hotkey"),
+            };
+            mgr1.rebind(next).expect("rebind should succeed");
         }
     }
 }

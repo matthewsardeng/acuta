@@ -8,15 +8,15 @@
   --grey-700: #36363b;
   --grey-600: #525258;
   --grey-500: #717178;
-  --grey-400: #9898a0;
+  --grey-400: #9c9ca4;
   --grey-300: #b4b4bc;
   --grey-200: #e4e4e8;
   --grey-100: #f4f4f6;
   --grey-50: #fafafa;
 
   --surface-fallback: #121214;
-  --surface-glass: rgba(24, 24, 28, 0.78);
-  --surface-glass-elevated: rgba(34, 34, 39, 0.84);
+  --surface-glass: rgba(15, 15, 18, 0.94);
+  --surface-glass-elevated: rgba(21, 21, 25, 0.96);
   --surface-control: rgba(255, 255, 255, 0.05);
   --surface-control-hover: rgba(255, 255, 255, 0.09);
   --surface-control-active: rgba(255, 255, 255, 0.14);
@@ -24,12 +24,13 @@
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-default: rgba(255, 255, 255, 0.14);
   --border-strong: rgba(255, 255, 255, 0.24);
-  --glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 0 1px
+    rgba(0, 0, 0, 0.65);
   --glass-blur: blur(20px) saturate(120%);
 
   --text-primary: #f4f4f6;
   --text-secondary: #b4b4bc;
-  --text-muted: #9898a0;
+  --text-muted: #9c9ca4;
   --text-on-accent: #fafafa;
 
   --accent-record: #d92626;
@@ -64,9 +65,10 @@
   --radius-pill: 9999px;
 
   --duration-instant: 100ms;
-  --duration-fast: 150ms;
+  --duration-fast: 140ms;
   --duration-normal: 180ms;
-  --ease-snappy: cubic-bezier(0.2, 0.9, 0.3, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-snappy: var(--ease-out);
 
   --focus-ring: 0 0 0 2px var(--grey-950), 0 0 0 4px var(--text-primary);
 }
@@ -97,6 +99,9 @@ html[data-vibrancy="mica"] #root,
 html[data-vibrancy="acrylic"],
 html[data-vibrancy="acrylic"] body,
 html[data-vibrancy="acrylic"] #root,
+html[data-view="capture"],
+html[data-view="capture"] body,
+html[data-view="capture"] #root,
 html[data-view="region"],
 html[data-view="region"] body,
 html[data-view="region"] #root,
@@ -104,6 +109,11 @@ html[data-view="pill"],
 html[data-view="pill"] body,
 html[data-view="pill"] #root {
   background: transparent;
+}
+
+html[data-view="capture"],
+html[data-view="capture"] body {
+  overflow: hidden;
 }
 
 .tabular-nums {

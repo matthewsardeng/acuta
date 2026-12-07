@@ -1,3 +1,4 @@
+use crate::hotkey::HotkeyAction;
 use crate::session::RecordingPhase;
 use tauri::menu::{Menu, MenuBuilder, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -18,10 +19,11 @@ pub struct TrayHandles<R: Runtime> {
     pub toggle_pause_item: MenuItem<R>,
 }
 
-pub fn build_tray<R: Runtime>(
-    app: &AppHandle<R>,
+pub fn build_tray(
+    app: &AppHandle,
     hotkey_label: &str,
-) -> Result<TrayHandles<R>, tauri::Error> {
+    pause_hotkey_label: &str,
+) -> Result<TrayHandles<tauri::Wry>, tauri::Error> {
     let show_item = MenuItem::with_id(app, MENU_SHOW_BAR, "Show Capture Bar", true, None::<&str>)?;
     let open_editor_item =
         MenuItem::with_id(app, MENU_OPEN_EDITOR, "Open Editor", true, None::<&str>)?;
@@ -35,7 +37,7 @@ pub fn build_tray<R: Runtime>(
     let toggle_pause_item = MenuItem::with_id(
         app,
         MENU_TOGGLE_PAUSE,
-        "Pause Recording",
+        format!("Pause Recording ({pause_hotkey_label})"),
         false,
         None::<&str>,
     )?;
@@ -56,7 +58,7 @@ pub fn build_tray<R: Runtime>(
     let sep = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, MENU_QUIT, "Quit Acuta", true, None::<&str>)?;
 
-    let menu: Menu<R> = MenuBuilder::new(app)
+    let menu: Menu<tauri::Wry> = MenuBuilder::new(app)
         .items(&[
             &show_item,
             &open_editor_item,
@@ -75,20 +77,16 @@ pub fn build_tray<R: Runtime>(
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             MENU_SHOW_BAR => {
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.show();
-                    let _ = win.unminimize();
-                    let _ = win.set_focus();
-                }
+                crate::windows::restore_main_window(app);
             }
             MENU_OPEN_EDITOR => {
-                let _ = app.emit("recorder://open-editor", ());
+                crate::dispatch_open_editor(app.clone(), None);
             }
             MENU_TOGGLE_RECORD => {
-                let _ = app.emit("recorder://hotkey-toggle", ());
+                crate::dispatch_hotkey_action(app.clone(), HotkeyAction::ToggleRecord);
             }
             MENU_TOGGLE_PAUSE => {
-                let _ = app.emit("recorder://tray-toggle-pause", ());
+                crate::dispatch_hotkey_action(app.clone(), HotkeyAction::TogglePause);
             }
             MENU_TOGGLE_DEBUG_STATS => {
                 let _ = app.emit("recorder://toggle-debug-stats", ());
@@ -97,7 +95,7 @@ pub fn build_tray<R: Runtime>(
                 let _ = app.emit("recorder://check-updates", ());
             }
             MENU_QUIT => {
-                app.exit(0);
+                crate::dispatch_quit_app(app.clone());
             }
             _ => {}
         })
@@ -109,19 +107,17 @@ pub fn build_tray<R: Runtime>(
             } = event
             {
                 let app = tray.app_handle();
-                if let Some(pill) = app.get_webview_window("recording-pill") {
+                if let Some(pill) = app.get_webview_window(crate::RECORDING_PILL_LABEL) {
                     if pill.is_visible().unwrap_or(false) {
                         let _ = pill.set_focus();
                         return;
                     }
                 }
-                if let Some(win) = app.get_webview_window("main") {
+                if let Some(win) = app.get_webview_window(crate::MAIN_WINDOW_LABEL) {
                     if win.is_visible().unwrap_or(false) {
                         let _ = win.hide();
                     } else {
-                        let _ = win.show();
-                        let _ = win.unminimize();
-                        let _ = win.set_focus();
+                        crate::windows::restore_main_window(app);
                     }
                 }
             }
@@ -143,6 +139,7 @@ pub fn sync_tray_state<R: Runtime>(
     handles: &TrayHandles<R>,
     phase: RecordingPhase,
     hotkey_label: &str,
+    pause_hotkey_label: &str,
 ) {
     match phase {
         RecordingPhase::Idle => {
@@ -150,7 +147,9 @@ pub fn sync_tray_state<R: Runtime>(
             let _ = handles
                 .toggle_record_item
                 .set_text(format!("Start Recording ({hotkey_label})"));
-            let _ = handles.toggle_pause_item.set_text("Pause Recording");
+            let _ = handles
+                .toggle_pause_item
+                .set_text(format!("Pause Recording ({pause_hotkey_label})"));
             let _ = handles.toggle_pause_item.set_enabled(false);
         }
         RecordingPhase::Recording => {
@@ -158,7 +157,9 @@ pub fn sync_tray_state<R: Runtime>(
             let _ = handles
                 .toggle_record_item
                 .set_text(format!("Stop Recording ({hotkey_label})"));
-            let _ = handles.toggle_pause_item.set_text("Pause Recording");
+            let _ = handles
+                .toggle_pause_item
+                .set_text(format!("Pause Recording ({pause_hotkey_label})"));
             let _ = handles.toggle_pause_item.set_enabled(true);
         }
         RecordingPhase::Paused => {
@@ -166,7 +167,9 @@ pub fn sync_tray_state<R: Runtime>(
             let _ = handles
                 .toggle_record_item
                 .set_text(format!("Stop Recording ({hotkey_label})"));
-            let _ = handles.toggle_pause_item.set_text("Resume Recording");
+            let _ = handles
+                .toggle_pause_item
+                .set_text(format!("Resume Recording ({pause_hotkey_label})"));
             let _ = handles.toggle_pause_item.set_enabled(true);
         }
     }

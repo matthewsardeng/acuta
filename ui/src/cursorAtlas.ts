@@ -23,7 +23,7 @@ export type VectorCursorKind =
   | "not_allowed"
   | "move";
 
-export const VECTOR_CURSOR_KINDS: readonly VectorCursorKind[] = [
+export const VECTOR_CURSOR_KINDS: ReadonlyArray<VectorCursorKind> = [
   "arrow",
   "ibeam",
   "hand",
@@ -89,9 +89,11 @@ export interface ActiveCursorShape {
 export function normalizeVectorCursorKind(
   systemKind?: string | null,
 ): VectorCursorKind {
-  if (!systemKind) return "arrow";
+  if (!systemKind) {
+    return "arrow";
+  }
   const lower = systemKind.toLowerCase();
-  if ((VECTOR_CURSOR_KINDS as readonly string[]).includes(lower)) {
+  if ((VECTOR_CURSOR_KINDS as ReadonlyArray<string>).includes(lower)) {
     return lower as VectorCursorKind;
   }
   return "arrow";
@@ -103,9 +105,11 @@ export function selectCursorBucketPx(effectivePx: number): number {
   }
   const needed = Math.ceil(effectivePx);
   for (const b of CURSOR_BUCKET_SIZES) {
-    if (b >= needed) return b;
+    if (b >= needed) {
+      return b;
+    }
   }
-  return CURSOR_BUCKET_SIZES[CURSOR_BUCKET_SIZES.length - 1];
+  return CURSOR_BUCKET_SIZES.at(-1) ?? CURSOR_BUCKET_SIZES[0];
 }
 
 export function atlasDimensionsForBucket(bucketPx: number): {
@@ -254,7 +258,9 @@ export class RenderCursorAtlasWasm {
   getOrRasterizeAtlas(effectivePx: number): RasterizedCursorAtlas {
     const bucketPx = this.exports.wasm_cursor_bucket_px(effectivePx);
     const cached = this.cache.get(bucketPx);
-    if (cached) return cached;
+    if (cached) {
+      return cached;
+    }
 
     const e = this.exports;
     const width = e.wasm_cursor_atlas_width(bucketPx);

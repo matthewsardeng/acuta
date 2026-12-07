@@ -7,22 +7,18 @@ import {
   onCleanup,
   onMount,
 } from "solid-js";
-import {
-  type RecordingFolderSummary,
-  type TelemetryDebugSession,
-  invokeCommand,
-  isTauriRuntime,
-  listenEvent,
-} from "../ipc";
+import { invokeCommand, isTauriRuntime, listenEvent } from "../ipc";
+import type { RecordingFolderSummary, TelemetryDebugSession } from "../ipc";
 import {
   DEFAULT_OVERLAY_LAYERS,
-  type OverlayLayerVisibility,
   computeContainedViewport,
   createSyntheticMovingWindowDebugSession,
   drawTelemetryOverlay,
   formatTimecodeUs,
   sampleTelemetryAt,
 } from "../telemetryDebugModel";
+import type { OverlayLayerVisibility } from "../telemetryDebugModel";
+import { PauseIcon, PlayIcon } from "./icons/Icons";
 
 type VideoFrameCallbackVideo = HTMLVideoElement & {
   requestVideoFrameCallback?: (
@@ -36,9 +32,9 @@ const PLAYBACK_RATES = [0.25, 0.5, 1] as const;
 export function TelemetryDebugViewer() {
   const tauri = isTauriRuntime();
 
-  const [recordings, setRecordings] = createSignal<RecordingFolderSummary[]>(
-    [],
-  );
+  const [recordings, setRecordings] = createSignal<
+    Array<RecordingFolderSummary>
+  >([]);
   const [session, setSession] = createSignal<TelemetryDebugSession | null>(
     null,
   );
@@ -80,7 +76,9 @@ export function TelemetryDebugViewer() {
 
   const durationUs = createMemo(() => {
     const s = session();
-    if (!s) return 0;
+    if (!s) {
+      return 0;
+    }
     const segEnd = s.manifest.segments.reduce(
       (max, seg) => Math.max(max, seg.end_us),
       0,
@@ -94,7 +92,9 @@ export function TelemetryDebugViewer() {
 
   const snapshot = createMemo(() => {
     const s = session();
-    if (!s) return null;
+    if (!s) {
+      return null;
+    }
     return sampleTelemetryAt(
       s.timeline,
       s.manifest,
@@ -120,8 +120,8 @@ export function TelemetryDebugViewer() {
         { folder },
       );
       setSession(loaded);
-    } catch (err) {
-      setErrorMsg(String(err));
+    } catch (error) {
+      setErrorMsg(String(error));
     } finally {
       setLoading(false);
     }
@@ -149,14 +149,14 @@ export function TelemetryDebugViewer() {
 
     try {
       const list =
-        await invokeCommand<RecordingFolderSummary[]>("list_recordings");
+        await invokeCommand<Array<RecordingFolderSummary>>("list_recordings");
       setRecordings(list);
       const target = initialFolder?.trim() || list[0]?.folder;
       if (target) {
         await loadFolder(target);
       }
-    } catch (err) {
-      setErrorMsg(String(err));
+    } catch (error) {
+      setErrorMsg(String(error));
     }
   };
 
@@ -165,7 +165,9 @@ export function TelemetryDebugViewer() {
     const stage = stageRef;
     const snap = snapshot();
     const s = session();
-    if (!canvas || !stage || !snap || !s) return;
+    if (!canvas || !stage || !snap || !s) {
+      return;
+    }
 
     const rect = stage.getBoundingClientRect();
     const cssW = Math.max(1, Math.floor(rect.width));
@@ -180,7 +182,9 @@ export function TelemetryDebugViewer() {
     }
 
     const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    if (!ctx) {
+      return;
+    }
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
@@ -213,7 +217,9 @@ export function TelemetryDebugViewer() {
 
   const togglePlay = () => {
     const s = session();
-    if (!s) return;
+    if (!s) {
+      return;
+    }
     if (s.media_url && videoRef) {
       if (videoRef.paused) {
         videoRef.playbackRate = playbackRate();
@@ -262,7 +268,9 @@ export function TelemetryDebugViewer() {
     stopLoops();
     const s = session();
     const playing = isPlaying();
-    if (!s) return;
+    if (!s) {
+      return;
+    }
 
     if (s.media_url && videoRef) {
       const video = videoRef;
@@ -316,6 +324,9 @@ export function TelemetryDebugViewer() {
       void listenEvent<string>(
         "recorder://debug-viewer-open-folder",
         (path) => {
+          void invokeCommand<Array<RecordingFolderSummary>>("list_recordings")
+            .then((list) => setRecordings(list))
+            .catch(() => {});
           void loadFolder(path);
         },
       ).then((fn) => {
@@ -334,7 +345,9 @@ export function TelemetryDebugViewer() {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
-      if (tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA") return;
+      if (tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA") {
+        return;
+      }
       if (e.code === "Space") {
         if (
           tag === "BUTTON" ||
@@ -375,7 +388,9 @@ export function TelemetryDebugViewer() {
               value={session()?.folder ?? ""}
               onChange={(e) => {
                 const folder = e.currentTarget.value;
-                if (folder && tauri) void loadFolder(folder);
+                if (folder && tauri) {
+                  void loadFolder(folder);
+                }
               }}
             >
               <For each={recordings()}>
@@ -451,7 +466,7 @@ export function TelemetryDebugViewer() {
                 {(url) => (
                   <video
                     ref={(el) => {
-                      videoRef = el as VideoFrameCallbackVideo;
+                      videoRef = el;
                     }}
                     class="debug-viewer__video"
                     src={url()}
@@ -492,7 +507,13 @@ export function TelemetryDebugViewer() {
                 onClick={togglePlay}
                 aria-label={isPlaying() ? "Pause playback" : "Play playback"}
               >
-                {isPlaying() ? "Pause" : "Play"}
+                <Show
+                  when={isPlaying()}
+                  fallback={<PlayIcon size={20} active={false} />}
+                >
+                  <PauseIcon size={20} active />
+                </Show>
+                <span>{isPlaying() ? "Pause" : "Play"}</span>
               </button>
               <button
                 type="button"

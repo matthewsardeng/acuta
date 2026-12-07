@@ -9,7 +9,9 @@ import { TelemetryDebugViewer } from "./components/TelemetryDebugViewer";
 type AppView = "capture" | "region" | "pill" | "debug-viewer" | "editor";
 
 function resolveView(): AppView {
-  if (typeof window === "undefined") return "capture";
+  if (typeof window === "undefined") {
+    return "capture";
+  }
   const view = new URLSearchParams(window.location.search).get("view");
   if (
     view === "region" ||

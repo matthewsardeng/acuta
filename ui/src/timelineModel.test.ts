@@ -50,7 +50,7 @@ function makeZoom(id: string, startUs: number, endUs: number): ZoomSegment {
 
 describe("TimelineModel — Non-Destructive Edits & Cut Skipping (M3.3)", () => {
   it("trims start/end, cuts interior ranges, restores cuts, and enforces minimum clip duration", () => {
-    const base: EditRange[] = [{ src_in_us: 0, src_out_us: DUR }];
+    const base: Array<EditRange> = [{ src_in_us: 0, src_out_us: DUR }];
 
     const trimmedIn = trimStartEdit(base, 1_000_000, DUR);
     expect(trimmedIn).toEqual([{ src_in_us: 1_000_000, src_out_us: DUR }]);
@@ -66,7 +66,7 @@ describe("TimelineModel — Non-Destructive Edits & Cut Skipping (M3.3)", () => 
       { src_in_us: 7_000_000, src_out_us: 14_000_000 },
     ]);
 
-    const gaps = computeDeletedRanges(afterCut as EditRange[], DUR);
+    const gaps = computeDeletedRanges(afterCut as Array<EditRange>, DUR);
     expect(gaps).toEqual([
       { start_us: 0, end_us: 1_000_000, kind: "trim_start" },
       { start_us: 4_000_000, end_us: 7_000_000, kind: "cut" },
@@ -74,7 +74,7 @@ describe("TimelineModel — Non-Destructive Edits & Cut Skipping (M3.3)", () => 
     ]);
 
     const restored = restoreDeletedRange(
-      afterCut as EditRange[],
+      afterCut as Array<EditRange>,
       4_000_000,
       7_000_000,
       DUR,
@@ -104,13 +104,13 @@ describe("TimelineModel — Non-Destructive Edits & Cut Skipping (M3.3)", () => 
     expect(cut1).not.toBeNull();
     const p1 = stack.execute(
       ws.project,
-      updateEditsCommand("Cut range", cut1 as EditRange[]),
+      updateEditsCommand("Cut range", cut1 as Array<EditRange>),
     );
     const cut2 = cutRangeFromEdits(p1.edits, 8_000_000, 10_000_000, DUR);
     expect(cut2).not.toBeNull();
     const p2 = stack.execute(
       p1,
-      updateEditsCommand("Cut range", cut2 as EditRange[]),
+      updateEditsCommand("Cut range", cut2 as Array<EditRange>),
     );
 
     expect(p2.zoom.segments).toEqual(zoomBefore);
@@ -159,7 +159,7 @@ describe("TimelineModel — Non-Destructive Edits & Cut Skipping (M3.3)", () => 
   });
 
   it("normalizes overlapping and unsorted edits cleanly", () => {
-    const messy: EditRange[] = [
+    const messy: Array<EditRange> = [
       { src_in_us: 6_000_000, src_out_us: 9_000_000 },
       { src_in_us: 2_000_000, src_out_us: 5_000_000 },
       { src_in_us: 4_500_000, src_out_us: 6_000_000 },
@@ -173,7 +173,7 @@ describe("TimelineModel — Non-Destructive Edits & Cut Skipping (M3.3)", () => 
 
 describe("TimelineModel — Snapping, Zoom Lane & Ruler (M3.3)", () => {
   it("snaps to clicks, zoom segment edges, edit edges, and playhead within pixel threshold", () => {
-    const edits: EditRange[] = [
+    const edits: Array<EditRange> = [
       { src_in_us: 500_000, src_out_us: 5_000_000 },
       { src_in_us: 7_000_000, src_out_us: 14_000_000 },
     ];
@@ -261,7 +261,7 @@ describe("TimelineModel — Snapping, Zoom Lane & Ruler (M3.3)", () => {
 
 describe("TimelineModel — Full Keyboard-Only Edit Walkthrough (M3.3)", () => {
   it("supports complete keyboard-only scrubbing, snap-jumping, trimming, cutting, and zoom editing", () => {
-    const edits: EditRange[] = [{ src_in_us: 0, src_out_us: DUR }];
+    const edits: Array<EditRange> = [{ src_in_us: 0, src_out_us: DUR }];
     const zooms = [
       makeZoom("z1", 3_000_000, 6_000_000),
       makeZoom("z2", 9_000_000, 11_000_000),

@@ -4,7 +4,9 @@ export function computeLosslessZoomLimit(
   outputW: number,
   outputH: number,
 ): number {
-  if (outputW <= 0 || outputH <= 0) return 1;
+  if (outputW <= 0 || outputH <= 0) {
+    return 1;
+  }
   return Math.max(0, Math.min(captureW / outputW, captureH / outputH));
 }
 
@@ -48,12 +50,13 @@ export interface ResolutionZoomAssessment extends ExportResolutionPreset {
   recommended: boolean;
 }
 
-export const DEFAULT_EXPORT_RESOLUTIONS: readonly ExportResolutionPreset[] = [
-  { id: "720p", label: "720p", width: 1280, height: 720 },
-  { id: "1080p", label: "1080p", width: 1920, height: 1080 },
-  { id: "1440p", label: "1440p", width: 2560, height: 1440 },
-  { id: "4k", label: "4K", width: 3840, height: 2160 },
-];
+export const DEFAULT_EXPORT_RESOLUTIONS: ReadonlyArray<ExportResolutionPreset> =
+  [
+    { id: "720p", label: "720p", width: 1280, height: 720 },
+    { id: "1080p", label: "1080p", width: 1920, height: 1080 },
+    { id: "1440p", label: "1440p", width: 2560, height: 1440 },
+    { id: "4k", label: "4K", width: 3840, height: 2160 },
+  ];
 
 export function getMaxProjectZoomScale(
   segments: ReadonlyArray<{ scale: number }>,
@@ -71,27 +74,31 @@ export function assessExportResolutionPresets(
   captureW: number,
   captureH: number,
   maxProjectZoom: number,
-): ResolutionZoomAssessment[] {
+): Array<ResolutionZoomAssessment> {
   const targetZoom = Number.isFinite(maxProjectZoom)
     ? Math.max(1.0, maxProjectZoom)
     : 1.0;
 
-  const items: ResolutionZoomAssessment[] = DEFAULT_EXPORT_RESOLUTIONS.filter(
-    (p) => p.width <= captureW && p.height <= captureH,
-  ).map((p) => {
-    const zMax = computeLosslessZoomLimit(
-      captureW,
-      captureH,
-      p.width,
-      p.height,
-    );
-    return {
-      ...p,
-      zMax,
-      keepsZoomLossless: !exceedsLosslessZoom(targetZoom, zMax),
-      recommended: false,
-    };
-  });
+  const items: Array<ResolutionZoomAssessment> =
+    DEFAULT_EXPORT_RESOLUTIONS.flatMap((p) => {
+      if (p.width > captureW || p.height > captureH) {
+        return [];
+      }
+      const zMax = computeLosslessZoomLimit(
+        captureW,
+        captureH,
+        p.width,
+        p.height,
+      );
+      return [
+        {
+          ...p,
+          zMax,
+          keepsZoomLossless: !exceedsLosslessZoom(targetZoom, zMax),
+          recommended: false,
+        },
+      ];
+    });
 
   if (items.length === 0 && captureW >= 16 && captureH >= 16) {
     items.push({

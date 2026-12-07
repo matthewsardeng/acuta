@@ -44,20 +44,22 @@ export interface RulerTick {
 export interface RulerLayout {
   majorStepUs: number;
   minorStepUs: number;
-  ticks: RulerTick[];
+  ticks: Array<RulerTick>;
 }
 
 export function clampUs(us: number, minUs: number, maxUs: number): number {
-  if (!Number.isFinite(us)) return minUs;
+  if (!Number.isFinite(us)) {
+    return minUs;
+  }
   return Math.max(minUs, Math.min(maxUs, Math.round(us)));
 }
 
 export function normalizeEdits(
-  edits: readonly EditRange[],
+  edits: ReadonlyArray<EditRange>,
   durationUs: number,
-): EditRange[] {
+): Array<EditRange> {
   const safeDur = Math.max(1, Math.round(durationUs));
-  const cleaned: EditRange[] = [];
+  const cleaned: Array<EditRange> = [];
   for (const r of edits) {
     const start = clampUs(r.src_in_us, 0, safeDur);
     const end = clampUs(r.src_out_us, 0, safeDur);
@@ -69,9 +71,9 @@ export function normalizeEdits(
     (a, b) => a.src_in_us - b.src_in_us || a.src_out_us - b.src_out_us,
   );
 
-  const merged: EditRange[] = [];
+  const merged: Array<EditRange> = [];
   for (const r of cleaned) {
-    const prev = merged[merged.length - 1];
+    const prev = merged.at(-1);
     if (prev && r.src_in_us <= prev.src_out_us) {
       prev.src_out_us = Math.max(prev.src_out_us, r.src_out_us);
     } else {
@@ -82,32 +84,32 @@ export function normalizeEdits(
 }
 
 export function effectiveEdits(
-  edits: readonly EditRange[],
+  edits: ReadonlyArray<EditRange>,
   durationUs: number,
-): EditRange[] {
+): Array<EditRange> {
   const safeDur = Math.max(1, Math.round(durationUs));
   const norm = normalizeEdits(edits, safeDur);
   return norm.length > 0 ? norm : [{ src_in_us: 0, src_out_us: safeDur }];
 }
 
 export function getClipTrimBounds(
-  edits: readonly EditRange[],
+  edits: ReadonlyArray<EditRange>,
   durationUs: number,
 ): { trimInUs: number; trimOutUs: number } {
   const eff = effectiveEdits(edits, durationUs);
   return {
     trimInUs: eff[0].src_in_us,
-    trimOutUs: eff[eff.length - 1].src_out_us,
+    trimOutUs: eff.at(-1)?.src_out_us ?? durationUs,
   };
 }
 
 export function computeDeletedRanges(
-  edits: readonly EditRange[],
+  edits: ReadonlyArray<EditRange>,
   durationUs: number,
-): DeletedRange[] {
+): Array<DeletedRange> {
   const safeDur = Math.max(1, Math.round(durationUs));
   const eff = effectiveEdits(edits, safeDur);
-  const gaps: DeletedRange[] = [];
+  const gaps: Array<DeletedRange> = [];
 
   if (eff[0].src_in_us > 0) {
     gaps.push({
@@ -123,7 +125,7 @@ export function computeDeletedRanges(
       gaps.push({ start_us: start, end_us: end, kind: "cut" });
     }
   }
-  const lastOut = eff[eff.length - 1].src_out_us;
+  const lastOut = eff.at(-1)?.src_out_us ?? safeDur;
   if (lastOut < safeDur) {
     gaps.push({
       start_us: lastOut,
@@ -134,7 +136,7 @@ export function computeDeletedRanges(
   return gaps;
 }
 
-function sumEditsDurationUs(edits: readonly EditRange[]): number {
+function sumEditsDurationUs(edits: ReadonlyArray<EditRange>): number {
   let total = 0;
   for (const r of edits) {
     total += Math.max(0, r.src_out_us - r.src_in_us);
@@ -143,15 +145,15 @@ function sumEditsDurationUs(edits: readonly EditRange[]): number {
 }
 
 export function trimStartEdit(
-  edits: readonly EditRange[],
+  edits: ReadonlyArray<EditRange>,
   newInUs: number,
   durationUs: number,
   minKeptUs = MIN_KEPT_CLIP_DURATION_US,
-): EditRange[] {
+): Array<EditRange> {
   const safeDur = Math.max(1, Math.round(durationUs));
   const minKeep = Math.min(safeDur, Math.max(1, Math.round(minKeptUs)));
   const eff = effectiveEdits(edits, safeDur);
-  const lastOut = eff[eff.length - 1].src_out_us;
+  const lastOut = eff.at(-1)?.src_out_us ?? safeDur;
   const maxAllowedIn = Math.max(0, lastOut - minKeep);
   const targetIn = clampUs(newInUs, 0, maxAllowedIn);
 
@@ -161,9 +163,11 @@ export function trimStartEdit(
     return normalizeEdits(next, safeDur);
   }
 
-  const trimmed: EditRange[] = [];
+  const trimmed: Array<EditRange> = [];
   for (const r of eff) {
-    if (r.src_out_us <= targetIn) continue;
+    if (r.src_out_us <= targetIn) {
+      continue;
+    }
     trimmed.push({
       src_in_us: Math.max(r.src_in_us, targetIn),
       src_out_us: r.src_out_us,
@@ -178,11 +182,11 @@ export function trimStartEdit(
 }
 
 export function trimEndEdit(
-  edits: readonly EditRange[],
+  edits: ReadonlyArray<EditRange>,
   newOutUs: number,
   durationUs: number,
   minKeptUs = MIN_KEPT_CLIP_DURATION_US,
-): EditRange[] {
+): Array<EditRange> {
   const safeDur = Math.max(1, Math.round(durationUs));
   const minKeep = Math.min(safeDur, Math.max(1, Math.round(minKeptUs)));
   const eff = effectiveEdits(edits, safeDur);
@@ -197,9 +201,11 @@ export function trimEndEdit(
     return normalizeEdits(next, safeDur);
   }
 
-  const trimmed: EditRange[] = [];
+  const trimmed: Array<EditRange> = [];
   for (const r of eff) {
-    if (r.src_in_us >= targetOut) break;
+    if (r.src_in_us >= targetOut) {
+      break;
+    }
     trimmed.push({
       src_in_us: r.src_in_us,
       src_out_us: Math.min(r.src_out_us, targetOut),
@@ -214,20 +220,22 @@ export function trimEndEdit(
 }
 
 export function cutRangeFromEdits(
-  edits: readonly EditRange[],
+  edits: ReadonlyArray<EditRange>,
   rawStartUs: number,
   rawEndUs: number,
   durationUs: number,
   minKeptUs = MIN_KEPT_CLIP_DURATION_US,
-): EditRange[] | null {
+): Array<EditRange> | null {
   const safeDur = Math.max(1, Math.round(durationUs));
   const minKeep = Math.min(safeDur, Math.max(1, Math.round(minKeptUs)));
   const cutStart = clampUs(Math.min(rawStartUs, rawEndUs), 0, safeDur);
   const cutEnd = clampUs(Math.max(rawStartUs, rawEndUs), 0, safeDur);
-  if (cutEnd <= cutStart) return null;
+  if (cutEnd <= cutStart) {
+    return null;
+  }
 
   const eff = effectiveEdits(edits, safeDur);
-  const remaining: EditRange[] = [];
+  const remaining: Array<EditRange> = [];
   let changed = false;
 
   for (const r of eff) {
@@ -244,7 +252,9 @@ export function cutRangeFromEdits(
     }
   }
 
-  if (!changed) return null;
+  if (!changed) {
+    return null;
+  }
   const normalized = normalizeEdits(remaining, safeDur);
   if (normalized.length === 0 || sumEditsDurationUs(normalized) < minKeep) {
     return null;
@@ -253,15 +263,17 @@ export function cutRangeFromEdits(
 }
 
 export function restoreDeletedRange(
-  edits: readonly EditRange[],
+  edits: ReadonlyArray<EditRange>,
   startUs: number,
   endUs: number,
   durationUs: number,
-): EditRange[] {
+): Array<EditRange> {
   const safeDur = Math.max(1, Math.round(durationUs));
   const a = clampUs(Math.min(startUs, endUs), 0, safeDur);
   const b = clampUs(Math.max(startUs, endUs), 0, safeDur);
-  if (b <= a) return effectiveEdits(edits, safeDur);
+  if (b <= a) {
+    return effectiveEdits(edits, safeDur);
+  }
   return normalizeEdits(
     [...effectiveEdits(edits, safeDur), { src_in_us: a, src_out_us: b }],
     safeDur,
@@ -269,7 +281,7 @@ export function restoreDeletedRange(
 }
 
 export function isSourceTimeKept(
-  edits: readonly EditRange[],
+  edits: ReadonlyArray<EditRange>,
   srcUs: number,
   durationUs: number,
 ): boolean {
@@ -278,7 +290,9 @@ export function isSourceTimeKept(
   for (let i = 0; i < eff.length; i += 1) {
     const r = eff[i];
     if (i === lastIdx) {
-      if (srcUs >= r.src_in_us && srcUs <= r.src_out_us) return true;
+      if (srcUs >= r.src_in_us && srcUs <= r.src_out_us) {
+        return true;
+      }
     } else if (srcUs >= r.src_in_us && srcUs < r.src_out_us) {
       return true;
     }
@@ -287,7 +301,7 @@ export function isSourceTimeKept(
 }
 
 export function resolvePlaybackSourceTime(
-  edits: readonly EditRange[],
+  edits: ReadonlyArray<EditRange>,
   srcUs: number,
   durationUs: number,
 ): PlaybackResolution {
@@ -300,11 +314,11 @@ export function resolvePlaybackSourceTime(
       return { status: "keep", sourceUs: srcUs };
     }
   }
-  return { status: "end", sourceUs: eff[eff.length - 1].src_out_us };
+  return { status: "end", sourceUs: eff.at(-1)?.src_out_us ?? durationUs };
 }
 
 export function sourceToEditedTimeUs(
-  edits: readonly EditRange[],
+  edits: ReadonlyArray<EditRange>,
   srcUs: number,
   durationUs: number,
 ): number {
@@ -323,7 +337,7 @@ export function sourceToEditedTimeUs(
 }
 
 export function editedToSourceTimeUs(
-  edits: readonly EditRange[],
+  edits: ReadonlyArray<EditRange>,
   editedUs: number,
   durationUs: number,
 ): number {
@@ -337,11 +351,11 @@ export function editedToSourceTimeUs(
     }
     acc += len;
   }
-  return eff[eff.length - 1].src_out_us;
+  return eff.at(-1)?.src_out_us ?? durationUs;
 }
 
 export function stepPlayheadSkippingCuts(
-  edits: readonly EditRange[],
+  edits: ReadonlyArray<EditRange>,
   currentSourceUs: number,
   deltaUs: number,
   durationUs: number,
@@ -355,14 +369,14 @@ export function stepPlayheadSkippingCuts(
 
 export function collectSnapTargets(opts: {
   durationUs: number;
-  edits: readonly EditRange[];
-  zoomSegments: readonly ZoomSegment[];
-  clickTimestampsUs: readonly number[];
+  edits: ReadonlyArray<EditRange>;
+  zoomSegments: ReadonlyArray<ZoomSegment>;
+  clickTimestampsUs: ReadonlyArray<number>;
   playheadUs: number;
   excludePlayhead?: boolean;
   excludeZoomId?: string;
-}): SnapTarget[] {
-  const targets: SnapTarget[] = [
+}): Array<SnapTarget> {
+  const targets: Array<SnapTarget> = [
     { timeUs: 0, kind: "clip_bound", label: "Start" },
     {
       timeUs: Math.max(1, Math.round(opts.durationUs)),
@@ -380,30 +394,36 @@ export function collectSnapTargets(opts: {
   }
 
   for (const e of opts.edits) {
-    targets.push({
-      timeUs: Math.round(e.src_in_us),
-      kind: "edit_edge",
-      label: "Edit in",
-    });
-    targets.push({
-      timeUs: Math.round(e.src_out_us),
-      kind: "edit_edge",
-      label: "Edit out",
-    });
+    targets.push(
+      {
+        timeUs: Math.round(e.src_in_us),
+        kind: "edit_edge",
+        label: "Edit in",
+      },
+      {
+        timeUs: Math.round(e.src_out_us),
+        kind: "edit_edge",
+        label: "Edit out",
+      },
+    );
   }
 
   for (const seg of opts.zoomSegments) {
-    if (opts.excludeZoomId && seg.id === opts.excludeZoomId) continue;
-    targets.push({
-      timeUs: Math.round(seg.start_us),
-      kind: "zoom_edge",
-      label: `Zoom ${seg.scale.toFixed(2)}x start`,
-    });
-    targets.push({
-      timeUs: Math.round(seg.end_us),
-      kind: "zoom_edge",
-      label: `Zoom ${seg.scale.toFixed(2)}x end`,
-    });
+    if (opts.excludeZoomId && seg.id === opts.excludeZoomId) {
+      continue;
+    }
+    targets.push(
+      {
+        timeUs: Math.round(seg.start_us),
+        kind: "zoom_edge",
+        label: `Zoom ${seg.scale.toFixed(2)}x start`,
+      },
+      {
+        timeUs: Math.round(seg.end_us),
+        kind: "zoom_edge",
+        label: `Zoom ${seg.scale.toFixed(2)}x end`,
+      },
+    );
   }
 
   for (const clickUs of opts.clickTimestampsUs) {
@@ -420,7 +440,7 @@ export function collectSnapTargets(opts: {
 
 export function snapTimeUs(
   rawUs: number,
-  targets: readonly SnapTarget[],
+  targets: ReadonlyArray<SnapTarget>,
   pxPerUs: number,
   snapEnabled: boolean,
   thresholdPx = DEFAULT_SNAP_THRESHOLD_PX,
@@ -448,19 +468,23 @@ export function snapTimeUs(
 }
 
 export function findAdjacentSnapTarget(
-  targets: readonly SnapTarget[],
+  targets: ReadonlyArray<SnapTarget>,
   currentUs: number,
   direction: -1 | 1,
 ): SnapTarget | null {
-  const epsilonUs = 1_000;
+  const epsilonUs = 1000;
   if (direction > 0) {
     for (const t of targets) {
-      if (t.timeUs > currentUs + epsilonUs) return t;
+      if (t.timeUs > currentUs + epsilonUs) {
+        return t;
+      }
     }
     return null;
   }
   for (let i = targets.length - 1; i >= 0; i -= 1) {
-    if (targets[i].timeUs < currentUs - epsilonUs) return targets[i];
+    if (targets[i].timeUs < currentUs - epsilonUs) {
+      return targets[i];
+    }
   }
   return null;
 }
@@ -537,7 +561,7 @@ export function computeRulerTicks(
   const pxPerUs = safeWidth / safeDur;
 
   let majorStepUs: number =
-    MAJOR_STEP_CANDIDATES_US[MAJOR_STEP_CANDIDATES_US.length - 1];
+    MAJOR_STEP_CANDIDATES_US.at(-1) ?? MAJOR_STEP_CANDIDATES_US[0];
   for (const candidate of MAJOR_STEP_CANDIDATES_US) {
     if (candidate * pxPerUs >= minMajorSpacingPx) {
       majorStepUs = candidate;
@@ -547,7 +571,7 @@ export function computeRulerTicks(
   const subdivisions = majorStepUs >= 1_000_000 ? 4 : 2;
   const minorStepUs = Math.max(10_000, Math.round(majorStepUs / subdivisions));
 
-  const ticks: RulerTick[] = [];
+  const ticks: Array<RulerTick> = [];
   for (let t = 0; t <= safeDur; t += minorStepUs) {
     const major = t % majorStepUs === 0;
     ticks.push({
@@ -572,9 +596,9 @@ export interface TimelineKeyContext {
   durationUs: number;
   frameDurationUs: number;
   currentTimeUs: number;
-  edits: readonly EditRange[];
-  zoomSegments: readonly ZoomSegment[];
-  clickTimestampsUs: readonly number[];
+  edits: ReadonlyArray<EditRange>;
+  zoomSegments: ReadonlyArray<ZoomSegment>;
+  clickTimestampsUs: ReadonlyArray<number>;
   selectedZoomId: string | null;
   cutMarkInUs: number | null;
   cutMarkOutUs: number | null;
@@ -605,7 +629,9 @@ export function resolveTimelineKeyAction(
   ev: TimelineKeyInput,
   ctx: TimelineKeyContext,
 ): TimelineKeyAction | null {
-  if (ev.ctrlKey || ev.metaKey) return null;
+  if (ev.ctrlKey || ev.metaKey) {
+    return null;
+  }
 
   const key = ev.key;
   const lower = key.toLowerCase();
@@ -630,12 +656,14 @@ export function resolveTimelineKeyAction(
         excludePlayhead: true,
       });
       const adj = findAdjacentSnapTarget(targets, ctx.currentTimeUs, dir);
-      if (!adj) return null;
+      if (!adj) {
+        return null;
+      }
       return { type: "seek", timeUs: adj.timeUs };
     }
     const stepUs = ev.shiftKey
       ? 1_000_000
-      : Math.max(1_000, Math.round(ctx.frameDurationUs));
+      : Math.max(1000, Math.round(ctx.frameDurationUs));
     const nextUs = stepPlayheadSkippingCuts(
       ctx.edits,
       ctx.currentTimeUs,
@@ -679,28 +707,46 @@ export function resolveTimelineKeyAction(
     return { type: "trim_out_to_playhead" };
   }
 
-  if (lower === "i") return { type: "mark_cut_in" };
-  if (lower === "o") return { type: "mark_cut_out" };
+  if (lower === "i") {
+    return { type: "mark_cut_in" };
+  }
+  if (lower === "o") {
+    return { type: "mark_cut_out" };
+  }
 
   if (lower === "x") {
     return hasCutRange ? { type: "apply_cut" } : { type: "toggle_cut_mode" };
   }
 
   if (key === "Delete" || key === "Backspace") {
-    if (hasCutRange) return { type: "apply_cut" };
+    if (hasCutRange) {
+      return { type: "apply_cut" };
+    }
     if (ctx.selectedZoomId) {
       return { type: "delete_selected_zoom", id: ctx.selectedZoomId };
     }
     return null;
   }
 
-  if (lower === "z") return { type: "add_zoom" };
-  if (lower === "s") return { type: "toggle_snap" };
-  if (key === "Escape") return { type: "clear_marks_or_selection" };
+  if (lower === "z") {
+    return { type: "add_zoom" };
+  }
+  if (lower === "s") {
+    return { type: "toggle_snap" };
+  }
+  if (key === "Escape") {
+    return { type: "clear_marks_or_selection" };
+  }
 
-  if (key === "=" || key === "+") return { type: "timeline_zoom_in" };
-  if (key === "-") return { type: "timeline_zoom_out" };
-  if (key === "0") return { type: "timeline_zoom_reset" };
+  if (key === "=" || key === "+") {
+    return { type: "timeline_zoom_in" };
+  }
+  if (key === "-") {
+    return { type: "timeline_zoom_out" };
+  }
+  if (key === "0") {
+    return { type: "timeline_zoom_reset" };
+  }
 
   if ((key === "," || key === ".") && ctx.zoomSegments.length > 0) {
     const sorted = [...ctx.zoomSegments].sort(
@@ -735,7 +781,9 @@ export interface TimelineGlobalKeyGuardInput {
 export function shouldIgnoreTimelineGlobalKey(
   opts: TimelineGlobalKeyGuardInput,
 ): boolean {
-  if (opts.keyboardDisabled) return true;
+  if (opts.keyboardDisabled) {
+    return true;
+  }
   const tag = opts.targetTag?.toUpperCase() ?? "";
   if (
     tag === "INPUT" ||

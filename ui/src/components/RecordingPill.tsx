@@ -1,11 +1,6 @@
 import { Show, createSignal, onCleanup, onMount } from "solid-js";
-import {
-  type RecordingStatusPayload,
-  type SettingsResponse,
-  invokeCommand,
-  isTauriRuntime,
-  listenEvent,
-} from "../ipc";
+import { invokeCommand, isTauriRuntime, listenEvent } from "../ipc";
+import type { RecordingStatusPayload, SettingsResponse } from "../ipc";
 import {
   formatDeliveredFps,
   formatDropsLabel,
@@ -38,12 +33,16 @@ export function RecordingPill(props: RecordingPillProps) {
 
   const applyShowStats = async (next: boolean) => {
     setShowStats(next);
-    if (!isTauriRuntime() || props.previewStatus) return;
+    if (!isTauriRuntime() || props.previewStatus) {
+      return;
+    }
     try {
       await invokeCommand<boolean>("set_debug_stats_overlay", {
         visible: next,
       });
-    } catch {}
+    } catch {
+      /* best-effort overlay toggle */
+    }
   };
 
   const toggleStats = () => {
@@ -55,7 +54,9 @@ export function RecordingPill(props: RecordingPillProps) {
       props.onPreviewTogglePause();
       return;
     }
-    if (busy() || !isTauriRuntime()) return;
+    if (busy() || !isTauriRuntime()) {
+      return;
+    }
     setBusy(true);
     try {
       const cmd =
@@ -74,7 +75,9 @@ export function RecordingPill(props: RecordingPillProps) {
       props.onPreviewStop();
       return;
     }
-    if (busy() || !isTauriRuntime()) return;
+    if (busy() || !isTauriRuntime()) {
+      return;
+    }
     setBusy(true);
     try {
       await invokeCommand("stop_recording");
@@ -110,37 +113,44 @@ export function RecordingPill(props: RecordingPillProps) {
         if (next.auto_stop_reason && next.phase !== "idle" && !busy()) {
           void stopRecording();
         }
-      } catch {}
+      } catch {
+        /* best-effort status poll */
+      }
     };
 
     void refresh();
     const timer = setInterval(() => void refresh(), 250);
 
+    let disposed = false;
     const unlisteners: Array<() => void> = [];
-    void listenEvent<RecordingStatusPayload>(
+    const registerListener = <T,>(
+      event: string,
+      handler: (payload: T) => void,
+    ) => {
+      void listenEvent<T>(event, handler).then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisteners.push(fn);
+        }
+      });
+    };
+
+    registerListener<RecordingStatusPayload>(
       "recorder://state-changed",
       (payload) => setStatus(payload),
-    ).then((fn) => unlisteners.push(fn));
+    );
 
-    void listenEvent("recorder://hotkey-toggle", () => {
-      if (effectiveStatus().phase !== "idle") {
-        void stopRecording();
-      }
-    }).then((fn) => unlisteners.push(fn));
-
-    void listenEvent("recorder://tray-toggle-pause", () => {
-      void togglePause();
-    }).then((fn) => unlisteners.push(fn));
-
-    void listenEvent("recorder://toggle-debug-stats", () => {
+    registerListener("recorder://toggle-debug-stats", () => {
       toggleStats();
-    }).then((fn) => unlisteners.push(fn));
+    });
 
-    void listenEvent<boolean>("recorder://debug-stats-changed", (visible) => {
+    registerListener<boolean>("recorder://debug-stats-changed", (visible) => {
       setShowStats(Boolean(visible));
-    }).then((fn) => unlisteners.push(fn));
+    });
 
     onCleanup(() => {
+      disposed = true;
       window.removeEventListener("keydown", onKeyDown);
       clearInterval(timer);
       for (const unlisten of unlisteners) {
@@ -174,6 +184,9 @@ export function RecordingPill(props: RecordingPillProps) {
             aria-hidden="true"
           />
           {formatElapsedMs(effectiveStatus().elapsed_ms)}
+          <Show when={isPaused()}>
+            <span class="pill-status-badge">Paused</span>
+          </Show>
           <Show when={effectiveStatus().segment_count > 1}>
             <span class="pill-segment-badge">
               Seg {effectiveStatus().segment_count}
@@ -182,6 +195,9 @@ export function RecordingPill(props: RecordingPillProps) {
         </span>
         <output class="sr-only" aria-live="polite">
           {isPaused() ? "Recording paused" : "Recording active"}
+          {(effectiveStatus().warnings?.length ?? 0) > 0
+            ? ` — ${effectiveStatus().warnings?.join(" ")}`
+            : ""}
         </output>
 
         <span class="capture-bar__divider" aria-hidden="true" />

@@ -378,9 +378,8 @@ impl ExportManager {
         let cancel_flag = Arc::new(AtomicBool::new(false));
         let output_dir_str = output_path
             .parent()
-            .unwrap_or_else(|| Path::new(""))
-            .to_string_lossy()
-            .into_owned();
+            .map(format_path_for_explorer)
+            .unwrap_or_default();
         let file_name_str = output_path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -400,8 +399,8 @@ impl ExportManager {
             guard.status = ExportJobStatus {
                 job_id,
                 phase: ExportJobPhase::Running,
-                recording_folder: valid_dir.to_string_lossy().into_owned(),
-                output_path: output_path.to_string_lossy().into_owned(),
+                recording_folder: format_path_for_explorer(&valid_dir),
+                output_path: format_path_for_explorer(&output_path),
                 output_dir: output_dir_str,
                 file_name: file_name_str,
                 preset: preset.as_str().to_string(),

@@ -1,6 +1,6 @@
 # Acuta
 
-> **Official Pre-release (`v1.0.0-rc.1`)** · **Windows 10/11 x64** · **GPL-3.0-only** · **Tauri 2 · Rust · SolidJS · WebCodecs · WebGPU · wgpu**
+> **Version `1.0.0`** · **Windows 10/11 x64** · **GPL-3.0-only** · **Tauri 2 · Rust · SolidJS · WebCodecs · WebGPU · wgpu**
 
 **Acuta** is a lightweight, high-FPS Windows desktop screen recorder and non-destructive video editor engineered for **no-blur zoom** and bit-identical preview/export rendering.
 
@@ -10,14 +10,14 @@
 
 ![Acuta Interactive Walkthrough Demo](./docs/media/acuta-demo.gif)
 
-- **Full HD Demo Video (1280×720 H.264 MP4):** [Watch / Download `acuta-demo.mp4`](./docs/media/acuta-demo.mp4) (also attached to the [`v1.0.0-rc.1` Pre-release](https://github.com/matthewsardeng/acuta/releases/tag/v1.0.0-rc.1)).
+- **Full HD Demo Video (1280×720 H.264 MP4):** [Watch / Download `acuta-demo.mp4`](./docs/media/acuta-demo.mp4) (also attached to [GitHub Releases](https://github.com/matthewsardeng/acuta/releases)).
 
 ---
 
 ## Screenshots
 
 ### Floating Capture Bar
-Native dark liquid glass capture bar (Windows 11 Mica/Acrylic) with display, window, and region selection, independent mic/system audio toggles, native refresh-rate selector, countdown timer, global hotkey chip, and live lossless-zoom headroom readout.
+Frameless transparent monochrome dark precision-instrument HUD with display, window, and interactive region selection, split quick-mute + WASAPI device pickers for microphone and system audio, native refresh-rate selector, compact `⚙` Settings popover (countdown, Rust-backed Start/Stop & Pause/Resume global hotkeys, quality mode), and explicit Editor, Minimize, and Close controls. Framed windows (`Editor` and `Telemetry Debug Viewer`) retain native Windows 11 Mica backdrops.
 
 ![Acuta Floating Capture Bar](./docs/media/01-capture-bar.png)
 
@@ -44,7 +44,7 @@ Built-in alignment verification overlay rendering 1 kHz pointer samples, click r
 
 ## What's Included in the Software Package
 
-### Release Artifacts (`v1.0.0-rc.1` Pre-release)
+### Release Artifacts (`v1.0.0`)
 
 | Artifact | Purpose |
 |---|---|
@@ -57,7 +57,7 @@ Built-in alignment verification overlay rendering 1 kHz pointer samples, click r
 
 Every Windows installer bundles a self-contained runtime with full GPL-3.0 compliance materials:
 
-- **Acuta Native Desktop Executable (`Tauri 2` + `Rust`):**
+- **Acuta Native Desktop Executable (`acuta.exe`, `Tauri 2` + `Rust`):**
   - Native Windows capture engine (`capture-win`) with Windows Graphics Capture (Win11 borderless, cursor excluded), DXGI Desktop Duplication (Win10 borderless), GPU-side single-monitor region crop, and Per-Monitor DPI Aware v2 enumeration.
   - Hardware video encoder (`encode`) with D3D11 VideoProcessor BGRA8 → NV12 / YUV444 conversion, explicit BT.709 limited-range VUI tags, LUID-bound probing (`HEVC HW → AV1 HW → H.264 HW → libx264`), Standard (4:2:0) & Pristine (HEVC 4:4:4) modes, and crash-safe VFR fragmented MP4 (`frag_keyframe+empty_moov`).
   - Dual-track QPC-anchored WASAPI loopback (system audio) + WASAPI shared-mode (microphone) 48 kHz Ogg Opus audio capture.
@@ -86,18 +86,18 @@ All measurements below are recorded in [M5.1 Benchmarks](./docs/perf/M5.1_BENCHM
 
 ---
 
-## Pre-release Status & Known Notes
+## Release Status & Known Notes
 
-Acuta `v1.0.0-rc.1` is an **official pre-release** while final release signing and external hardware sign-off are completed:
+Acuta `v1.0.0` is production-hardened and verified end-to-end against real Windows hardware (`node tools/verify-acuta.mjs --all --binary target\release\acuta.exe`). Two external release/hardware items remain tracked for official public distribution:
 
-- **Code Signing & Auto-Updater Keys:** Production Authenticode (`ACUTA_SIGN_*`) and updater (`TAURI_SIGNING_PRIVATE_KEY`) signing keys are pending provisioning for the final stable `v1.0.0` release.
-- **Hardware Matrix Sign-Off:** Interactive fresh Windows VM install/uninstall smoke test, live native DWM Mica check, Windows 10 2004+ DXGI Desktop Duplication, multi-monitor mixed-DPI, and physical AMD AMF GPU verification remain tracked for final release sign-off.
+- **Code Signing & Auto-Updater Keys:** Official signed GitHub Releases require provisioning Authenticode (`ACUTA_SIGN_*`) and updater (`TAURI_SIGNING_PRIVATE_KEY`) signing secrets in GitHub Actions.
+- **External Hardware Matrix:** Windows 10 2004+ DXGI Desktop Duplication, multi-monitor mixed-DPI, and physical AMD AMF GPU verification remain tracked for multi-machine hardware sign-off.
 
 ---
 
-## Download (Pre-release)
+## Download
 
-Prebuilt Windows x64 installers (`Acuta_1.0.0_x64-setup.exe` and `Acuta_1.0.0_x64_en-US.msi`) with `SHA256SUMS.txt` and `acuta-demo.mp4` are available on the [Releases](https://github.com/matthewsardeng/acuta/releases) page.
+Prebuilt Windows x64 installers (`Acuta_1.0.0_x64-setup.exe` and `Acuta_1.0.0_x64_en-US.msi`) with `SHA256SUMS.txt` and `acuta-demo.mp4` are published on the [Releases](https://github.com/matthewsardeng/acuta/releases) page.
 
 ## System Requirements
 
@@ -138,6 +138,12 @@ pnpm --dir ui install
 pnpm --dir ui build
 cargo test --workspace
 Push-Location crates/app; pnpm dlx @tauri-apps/cli@2 build --bundles nsis msi; Pop-Location
+```
+
+To run the full real-binary Windows hardware verification suite against the compiled release executable:
+
+```powershell
+node tools/verify-acuta.mjs --all --binary target\release\acuta.exe
 ```
 
 To regenerate the README screenshots and walkthrough demo video/GIF:

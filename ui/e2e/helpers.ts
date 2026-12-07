@@ -1,12 +1,13 @@
-import { type Page, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 export interface ErrorGuard {
-  errors: string[];
+  errors: Array<string>;
   assertZeroErrors: () => void;
 }
 
 export function attachErrorGuards(page: Page): ErrorGuard {
-  const errors: string[] = [];
+  const errors: Array<string> = [];
   page.on("pageerror", (err) => {
     errors.push(`pageerror: ${err.message}`);
   });
@@ -40,6 +41,20 @@ export async function assertNoHorizontalOverflow(page: Page): Promise<void> {
 export interface MockTauriConfig {
   firstRunCompleted?: boolean;
   micDeviceCount?: number;
+  initialMicDeviceId?: string | null;
+  sourcesOverride?: Partial<{
+    windows: Array<{
+      hwnd: number;
+      title: string;
+      process_name: string;
+      pid: number;
+      bounds_px: { x: number; y: number; width: number; height: number };
+      monitor_id: string | null;
+      is_minimized: boolean;
+    }>;
+    mic_devices: Array<{ id: string; name: string; is_default: boolean }>;
+    system_devices: Array<{ id: string; name: string; is_default: boolean }>;
+  }>;
   preflightNotices?: Array<{
     kind: string;
     severity: "info" | "warning" | "critical";
@@ -63,10 +78,13 @@ export async function installMockTauri(
 
     let settings = {
       global_hotkey: "Ctrl+Shift+R",
+      pause_hotkey: "Ctrl+Shift+P",
       countdown_seconds: 0,
-      recordings_dir: "C:\\Recordings",
+      recordings_dir: String.raw`C:\Recordings`,
       show_debug_stats: false,
       first_run_completed: Boolean(cfg.firstRunCompleted),
+      mic_device_id: cfg.initialMicDeviceId ?? null,
+      system_device_id: null as string | null,
     };
 
     const emit = (event: string, payload: unknown) => {
@@ -79,7 +97,7 @@ export async function installMockTauri(
     const mockSources = {
       displays: [
         {
-          id: "\\\\.\\DISPLAY1",
+          id: String.raw`\\.\DISPLAY1`,
           friendly_name: "Primary Display",
           hmonitor: 1,
           adapter_luid: [0, 1],
@@ -88,12 +106,12 @@ export async function installMockTauri(
           work_area_px: { x: 0, y: 0, width: 2560, height: 1400 },
           dpi: 144,
           dpi_scale: 1.5,
-          refresh_hz: { num: 165000, den: 1000 },
+          refresh_hz: { num: 165_000, den: 1000 },
           supported_hz: [
-            { num: 60000, den: 1000 },
-            { num: 120000, den: 1000 },
-            { num: 144000, den: 1000 },
-            { num: 165000, den: 1000 },
+            { num: 60_000, den: 1000 },
+            { num: 120_000, den: 1000 },
+            { num: 144_000, den: 1000 },
+            { num: 165_000, den: 1000 },
           ],
           hdr_active: false,
         },
@@ -105,16 +123,19 @@ export async function installMockTauri(
           process_name: "Code.exe",
           pid: 4000,
           bounds_px: { x: 120, y: 80, width: 1920, height: 1080 },
-          monitor_id: "\\\\.\\DISPLAY1",
+          monitor_id: String.raw`\\.\DISPLAY1`,
           is_minimized: false,
         },
       ],
       mic_devices: [
-        { id: "default-mic", name: "Microphone", is_default: true },
+        { id: "default-mic", name: "Studio USB Mic", is_default: true },
+        { id: "headset-mic", name: "Headset Microphone", is_default: false },
       ],
       system_devices: [
-        { id: "default-sys", name: "Speakers", is_default: true },
+        { id: "default-sys", name: "Speakers (Realtek)", is_default: true },
+        { id: "headphones-sys", name: "Studio Headphones", is_default: false },
       ],
+      ...cfg.sourcesOverride,
     };
 
     const w = window as unknown as Record<string, unknown>;
@@ -132,7 +153,7 @@ export async function installMockTauri(
             case "update_settings":
               settings = {
                 ...settings,
-                ...(args?.patch as Record<string, unknown>),
+                ...((args?.next ?? args?.patch) as Record<string, unknown>),
               };
               return { settings };
             case "get_encoder_profile":
@@ -176,7 +197,7 @@ export async function installMockTauri(
               };
             case "start_recording":
               if (cfg.failStartRecording) {
-                throw cfg.failStartRecording;
+                throw new Error(cfg.failStartRecording);
               }
               return {
                 phase: "recording",

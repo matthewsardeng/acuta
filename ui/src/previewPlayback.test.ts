@@ -20,8 +20,8 @@ import {
   shouldCompensateBt709ExternalTransfer,
 } from "./webgpuPreview";
 
-function makeSamples(count: number, gopSize: number): PreviewSampleMeta[] {
-  const out: PreviewSampleMeta[] = [];
+function makeSamples(count: number, gopSize: number): Array<PreviewSampleMeta> {
+  const out: Array<PreviewSampleMeta> = [];
   for (let i = 0; i < count; i += 1) {
     const isKf = i % gopSize === 0;
     out.push({
@@ -62,9 +62,15 @@ describe("PreviewPlaybackPipeline (M3.2)", () => {
       endIndex: 10,
     });
 
-    expect(computeDecodePlan(samples, 10, 14)).toEqual({
+    expect(computeDecodePlan(samples, 10, 14, false)).toEqual({
       kind: "incremental",
       startIndex: 11,
+      endIndex: 14,
+    });
+
+    expect(computeDecodePlan(samples, 10, 14, true)).toEqual({
+      kind: "seek",
+      startIndex: 0,
       endIndex: 14,
     });
 
@@ -90,15 +96,15 @@ describe("PreviewPlaybackPipeline (M3.2)", () => {
     view.setUint32(4, 0, true);
     view.setUint8(8, 1);
     view.setBigUint64(12, 0n, true);
-    view.setBigUint64(20, 16667n, true);
+    view.setBigUint64(20, 16_667n, true);
     view.setUint32(28, 3, true);
     u8.set([0xaa, 0xbb, 0xcc], 32);
 
     const off1 = 35;
     view.setUint32(off1, 1, true);
     view.setUint8(off1 + 4, 0);
-    view.setBigUint64(off1 + 8, 16667n, true);
-    view.setBigUint64(off1 + 16, 16667n, true);
+    view.setBigUint64(off1 + 8, 16_667n, true);
+    view.setBigUint64(off1 + 16, 16_667n, true);
     view.setUint32(off1 + 24, 2, true);
     u8.set([0x11, 0x22], off1 + 28);
 
@@ -107,7 +113,7 @@ describe("PreviewPlaybackPipeline (M3.2)", () => {
     expect(parsed[0].isKeyframe).toBe(true);
     expect([...parsed[0].data]).toEqual([0xaa, 0xbb, 0xcc]);
     expect(parsed[1].isKeyframe).toBe(false);
-    expect(parsed[1].ptsUs).toBe(16667);
+    expect(parsed[1].ptsUs).toBe(16_667);
     expect([...parsed[1].data]).toEqual([0x11, 0x22]);
   });
 

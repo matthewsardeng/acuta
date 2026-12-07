@@ -8,12 +8,8 @@ import {
   updateZoomSegmentCommand,
 } from "./editorModel";
 import type { AutoZoomSettings, ZoomSegment } from "./ipc";
-import {
-  type AutoZoomTriggerEvent,
-  type CursorBakeInput,
-  DEFAULT_CURSOR_BAKE_CONFIG,
-  MotionCoreWasm,
-} from "./motionCoreWasm";
+import { DEFAULT_CURSOR_BAKE_CONFIG, MotionCoreWasm } from "./motionCoreWasm";
+import type { AutoZoomTriggerEvent, CursorBakeInput } from "./motionCoreWasm";
 
 function buildGoldenFixture() {
   const durationMs = 12_000;
@@ -37,7 +33,7 @@ function buildGoldenFixture() {
           : 1380.0;
   }
 
-  const triggers: AutoZoomTriggerEvent[] = [
+  const triggers: Array<AutoZoomTriggerEvent> = [
     { tUs: 1_000_000, kind: "click", x: 500, y: 330 },
     { tUs: 1_600_000, kind: "click", x: 560, y: 350 },
     {
@@ -72,7 +68,7 @@ function buildGoldenFixture() {
     },
   ];
 
-  const existingSegments: ZoomSegment[] = [
+  const existingSegments: Array<ZoomSegment> = [
     {
       id: "auto_old_stale",
       origin: "auto",
@@ -262,7 +258,9 @@ describe("M3.5 Auto-Zoom & Camera Engine (native == WASM parity & ownership)", (
       (s) => s.origin === "auto" && !s.edited,
     );
     expect(firstAuto).toBeDefined();
-    if (!firstAuto) return;
+    if (!firstAuto) {
+      return;
+    }
 
     project = stack.execute(
       project,
@@ -327,7 +325,7 @@ describe("M3.5 Auto-Zoom & Camera Engine (native == WASM parity & ownership)", (
       moveY[i] = 720 + Math.cos(i * 0.04) * 350;
     }
 
-    const segments: ZoomSegment[] = [];
+    const segments: Array<ZoomSegment> = [];
     for (let i = 0; i < 10; i += 1) {
       segments.push({
         id: `seg_${i}`,
@@ -366,7 +364,7 @@ describe("M3.5 Auto-Zoom & Camera Engine (native == WASM parity & ownership)", (
 
     wasm.bakeCursorMotion(input);
 
-    const timings: number[] = [];
+    const timings: Array<number> = [];
     for (let i = 0; i < 5; i += 1) {
       const res = wasm.bakeCursorMotion(input);
       expect(res.cameraBitHashHex).toBeDefined();

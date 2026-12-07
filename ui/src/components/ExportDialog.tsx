@@ -10,7 +10,6 @@ import { totalKeptDurationUs } from "../editorModel";
 import {
   DEFAULT_GIF_MAX_WIDTH,
   EXPORT_PRESETS,
-  type ExportPresetId,
   buildDefaultExportFilename,
   estimateExportFileSizeBytes,
   formatElapsedDuration,
@@ -24,6 +23,7 @@ import {
   sanitizeExportFilenameStem,
   snapGifFps,
 } from "../exportModel";
+import type { ExportPresetId } from "../exportModel";
 import type { ExportJobStatus, ProjectFile } from "../ipc";
 import { formatTimecodeUs } from "../telemetryDebugModel";
 import {
@@ -131,7 +131,9 @@ export function ExportDialog(props: ExportDialogProps) {
   );
 
   const hasEnabledAudio = createMemo(() => {
-    if (selectedPreset().muted) return false;
+    if (selectedPreset().muted) {
+      return false;
+    }
     const tracks = props.project.audio.tracks;
     return !tracks.system.muted || !tracks.mic.muted;
   });
@@ -152,22 +154,33 @@ export function ExportDialog(props: ExportDialogProps) {
   const activeJob = createMemo(() => isExportActive(props.exportStatus.phase));
 
   createEffect(() => {
+    void props.recordingFolder;
+    setUserEditedName(false);
+  });
+
+  createEffect(() => {
     const folder = props.recordingFolder;
     const presetId = selectedPreset().id;
-    if (props.open && !userEditedName()) {
+    if (!props.open) {
+      setUserEditedName(false);
+      return;
+    }
+    if (!userEditedName()) {
       setFileNameStem(buildDefaultExportFilename(folder, presetId));
     }
   });
 
   createEffect(() => {
-    if (!props.open) return;
+    if (!props.open) {
+      return;
+    }
     setLocalError(null);
     const prevFocus =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
 
-    const getFocusable = (): HTMLElement[] =>
+    const getFocusable = (): Array<HTMLElement> =>
       Array.from(
         dialogRef?.querySelectorAll<HTMLElement>(
           'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
@@ -196,7 +209,10 @@ export function ExportDialog(props: ExportDialogProps) {
           return;
         }
         const first = focusable[0];
-        const last = focusable[focusable.length - 1];
+        const last = focusable.at(-1);
+        if (!last) {
+          return;
+        }
         const active = document.activeElement as HTMLElement | null;
         if (!active || !dialogRef?.contains(active)) {
           e.preventDefault();
@@ -255,8 +271,8 @@ export function ExportDialog(props: ExportDialogProps) {
         gifMaxWidth: preset.gifMaxWidth,
         fileName: stem,
       });
-    } catch (err) {
-      setLocalError(String(err));
+    } catch (error) {
+      setLocalError(String(error));
     } finally {
       setStarting(false);
     }
@@ -264,10 +280,14 @@ export function ExportDialog(props: ExportDialogProps) {
 
   const audioSummaryLabel = createMemo(() => {
     const preset = selectedPreset();
-    if (preset.muted) return "Muted loop";
+    if (preset.muted) {
+      return "Muted loop";
+    }
     const tracks = props.project.audio.tracks;
-    const parts: string[] = [];
-    if (!tracks.system.muted) parts.push("System");
+    const parts: Array<string> = [];
+    if (!tracks.system.muted) {
+      parts.push("System");
+    }
     if (!tracks.mic.muted) {
       parts.push(tracks.mic.denoise_rnnoise ? "Mic + RNNoise" : "Mic");
     }

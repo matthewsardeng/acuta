@@ -74,16 +74,38 @@ test.describe("EditorShell, Timeline, ContextualInspector & ExportDialog UX & UI
       name: /Start Export/i,
     });
     await expect(startExportBtn).toBeVisible();
+
+    const fps60Btn = editor.exportDialog.getByRole("button", {
+      name: "60 fps",
+      exact: true,
+    });
+    const fps30Btn = editor.exportDialog.getByRole("button", {
+      name: "30 fps",
+      exact: true,
+    });
+    await fps30Btn.click();
+    await expect(fps30Btn).toHaveAttribute("aria-pressed", "true");
+    await expect(fps60Btn).toHaveAttribute("aria-pressed", "false");
+    const fpsColorsDiffer = await Promise.all([
+      fps30Btn.evaluate((el) => getComputedStyle(el).backgroundColor),
+      fps60Btn.evaluate((el) => getComputedStyle(el).backgroundColor),
+    ]);
+    expect(fpsColorsDiffer[0]).not.toBe(fpsColorsDiffer[1]);
+
     await startExportBtn.click();
 
     await expect(
       editor.exportDialog
         .getByRole("button", { name: /Export Another|Close/i })
         .first(),
-    ).toBeVisible({ timeout: 15000 });
+    ).toBeVisible({ timeout: 15_000 });
 
     await page.keyboard.press("Escape");
     await expect(editor.exportDialog).toBeHidden();
+
+    // Verify 960x640 minimum window size has zero horizontal overflow
+    await page.setViewportSize({ width: 960, height: 640 });
+    await assertNoHorizontalOverflow(page);
 
     guard.assertZeroErrors();
   });

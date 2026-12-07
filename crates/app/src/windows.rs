@@ -1,0 +1,398 @@
+use crate::app_state::AppState;
+use capture_win::{
+    enumerate_displays, get_window_display_affinity, set_window_exclude_from_capture, RectPx,
+    DISPLAY_AFFINITY_EXCLUDE_FROM_CAPTURE,
+};
+use serde::Serialize;
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
+
+#[cfg(target_os = "windows")]
+const ACRYLIC_DARK_TINT: (u8, u8, u8, u8) = (18, 18, 20, 215);
+
+pub const MAIN_WINDOW_LABEL: &str = "main";
+pub const REGION_OVERLAY_LABEL: &str = "region-overlay";
+pub const RECORDING_PILL_LABEL: &str = "recording-pill";
+pub const DEBUG_VIEWER_LABEL: &str = "debug-viewer";
+pub const EDITOR_WINDOW_LABEL: &str = "editor";
+
+pub const CAPTURE_WINDOW_WIDTH: f64 = 820.0;
+pub const CAPTURE_WINDOW_MIN_HEIGHT: f64 = 84.0;
+pub const CAPTURE_WINDOW_DEFAULT_HEIGHT: f64 = 104.0;
+pub const CAPTURE_WINDOW_MAX_HEIGHT: f64 = 520.0;
+
+const PILL_WIDTH_COLLAPSED: f64 = 448.0;
+const PILL_HEIGHT_COLLAPSED: f64 = 64.0;
+const PILL_WIDTH_DEBUG: f64 = 500.0;
+const PILL_HEIGHT_DEBUG: f64 = 104.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VibrancyMode {
+    Mica,
+    Acrylic,
+    None,
+}
+
+pub fn clamp_capture_window_height(height: f64) -> f64 {
+    if !height.is_finite() {
+        return CAPTURE_WINDOW_DEFAULT_HEIGHT;
+    }
+    height.clamp(CAPTURE_WINDOW_MIN_HEIGHT, CAPTURE_WINDOW_MAX_HEIGHT)
+}
+
+fn select_vibrancy<E1, E2>(
+    try_mica: impl FnOnce() -> Result<(), E1>,
+    try_acrylic: impl FnOnce() -> Result<(), E2>,
+) -> VibrancyMode {
+    if try_mica().is_ok() {
+        VibrancyMode::Mica
+    } else if try_acrylic().is_ok() {
+        VibrancyMode::Acrylic
+    } else {
+        VibrancyMode::None
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn apply_window_vibrancy(window: &WebviewWindow) -> VibrancyMode {
+    select_vibrancy(
+        || window_vibrancy::apply_mica(window, Some(true)),
+        || window_vibrancy::apply_acrylic(window, Some(ACRYLIC_DARK_TINT)),
+    )
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn apply_window_vibrancy(_window: &WebviewWindow) -> VibrancyMode {
+    VibrancyMode::None
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn apply_capture_exclusion(window: &WebviewWindow) -> Result<(), String> {
+    let hwnd = window
+        .hwnd()
+        .map_err(|e| format!("failed to read window HWND: {e}"))?;
+    let raw = hwnd.0 as isize;
+    set_window_exclude_from_capture(raw, true)?;
+    let actual = get_window_display_affinity(raw)?;
+    if actual != DISPLAY_AFFINITY_EXCLUDE_FROM_CAPTURE {
+        return Err(format!(
+            "WDA_EXCLUDEFROMCAPTURE verification mismatch: got 0x{actual:X}"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn apply_capture_exclusion(_window: &WebviewWindow) -> Result<(), String> {
+    Ok(())
+}
+
+pub(crate) fn show_and_focus_window(window: &WebviewWindow) {
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+}
+
+pub(crate) fn restore_main_window(app: &AppHandle) {
+    if let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        show_and_focus_window(&main_win);
+    }
+}
+
+fn pill_logical_dimensions(show_debug_stats: bool) -> (f64, f64) {
+    if show_debug_stats {
+        (PILL_WIDTH_DEBUG, PILL_HEIGHT_DEBUG)
+    } else {
+        (PILL_WIDTH_COLLAPSED, PILL_HEIGHT_COLLAPSED)
+    }
+}
+
+pub(crate) fn layout_recording_pill(pill: &WebviewWindow, show_debug_stats: bool) {
+    let (logical_w, logical_h) = pill_logical_dimensions(show_debug_stats);
+    if let Ok(displays) = enumerate_displays() {
+        if let Some(primary) = displays.first() {
+            let pill_w = (logical_w * primary.dpi_scale).round() as u32;
+            let pill_h = (logical_h * primary.dpi_scale).round() as u32;
+            let margin = (24.0 * primary.dpi_scale).round() as i32;
+            let x =
+                primary.work_area_px.x + ((primary.work_area_px.width as i32 - pill_w as i32) / 2);
+            let y = primary.work_area_px.y + primary.work_area_px.height as i32
+                - pill_h as i32
+                - margin;
+            let _ = pill.set_size(PhysicalSize::new(pill_w, pill_h));
+            let _ = pill.set_position(PhysicalPosition::new(x, y));
+            return;
+        }
+    }
+    let _ = pill.set_size(tauri::LogicalSize::new(logical_w, logical_h));
+}
+
+pub(crate) fn show_recording_pill(app: &AppHandle, show_debug_stats: bool) -> Result<(), String> {
+    if let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = main_win.hide();
+    }
+
+    if let Some(existing) = app.get_webview_window(RECORDING_PILL_LABEL) {
+        layout_recording_pill(&existing, show_debug_stats);
+        apply_capture_exclusion(&existing)?;
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let (init_w, init_h) = pill_logical_dimensions(show_debug_stats);
+    let pill = WebviewWindowBuilder::new(
+        app,
+        RECORDING_PILL_LABEL,
+        WebviewUrl::App("index.html?view=pill".into()),
+    )
+    .title("Acuta — Recording")
+    .inner_size(init_w, init_h)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .shadow(false)
+    .visible(false)
+    .build()
+    .map_err(|e| format!("failed to create recording pill window: {e}"))?;
+
+    layout_recording_pill(&pill, show_debug_stats);
+    apply_capture_exclusion(&pill)?;
+    let _ = pill.show();
+    Ok(())
+}
+
+pub(crate) fn hide_recording_pill_and_restore_bar(app: &AppHandle) {
+    if let Some(pill) = app.get_webview_window(RECORDING_PILL_LABEL) {
+        let _ = pill.close();
+    }
+    restore_main_window(app);
+}
+
+pub(crate) fn open_region_overlay_blocking(
+    app: &AppHandle,
+    display_id: Option<String>,
+    initial_rect_px: Option<RectPx>,
+) -> Result<(), String> {
+    let displays = enumerate_displays()?;
+    let display = display_id
+        .as_deref()
+        .and_then(|id| displays.iter().find(|d| d.id.eq_ignore_ascii_case(id)))
+        .or_else(|| displays.first())
+        .ok_or_else(|| "no active display found for region selection".to_string())?;
+
+    if let Some(existing) = app.get_webview_window(REGION_OVERLAY_LABEL) {
+        let _ = existing.destroy();
+        for _ in 0..40 {
+            if app.get_webview_window(REGION_OVERLAY_LABEL).is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+    if let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = main_win.hide();
+    }
+
+    let b = display.bounds_px;
+    let mut url = format!(
+        "index.html?view=region&x={}&y={}&w={}&h={}&dpi={:.4}",
+        b.x, b.y, b.width, b.height, display.dpi_scale
+    );
+    if let Some(r) = initial_rect_px.filter(|r| !r.is_empty() && b.contains_rect(*r)) {
+        use std::fmt::Write;
+        let _ = write!(
+            &mut url,
+            "&rx={}&ry={}&rw={}&rh={}",
+            r.x - b.x,
+            r.y - b.y,
+            r.width,
+            r.height
+        );
+    }
+
+    let overlay = WebviewWindowBuilder::new(app, REGION_OVERLAY_LABEL, WebviewUrl::App(url.into()))
+        .title("Select Capture Region")
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .shadow(false)
+        .visible(false)
+        .build()
+        .map_err(|e| format!("failed to open region overlay: {e}"))?;
+
+    let _ = overlay.set_position(PhysicalPosition::new(b.x, b.y));
+    let _ = overlay.set_size(PhysicalSize::new(b.width, b.height));
+    // Re-apply after monitor move so any WM_DPICHANGED resize settles to exact physical bounds.
+    let _ = overlay.set_position(PhysicalPosition::new(b.x, b.y));
+    let _ = overlay.set_size(PhysicalSize::new(b.width, b.height));
+    let _ = apply_capture_exclusion(&overlay);
+    let _ = overlay.show();
+    let _ = overlay.set_focus();
+    Ok(())
+}
+
+pub(crate) fn finish_region_selection(app: &AppHandle, rect_px: Option<RectPx>) {
+    if let Some(overlay) = app.get_webview_window(REGION_OVERLAY_LABEL) {
+        let _ = overlay.destroy();
+    }
+    restore_main_window(app);
+    let _ = app.emit("recorder://region-selected", rect_px);
+}
+
+fn percent_encode_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+struct FramedWindowSpec {
+    label: &'static str,
+    view: &'static str,
+    title: &'static str,
+    open_event: &'static str,
+    inner_size: (f64, f64),
+    min_inner_size: (f64, f64),
+    error_context: &'static str,
+}
+
+const EDITOR_WINDOW_SPEC: FramedWindowSpec = FramedWindowSpec {
+    label: EDITOR_WINDOW_LABEL,
+    view: "editor",
+    title: "Acuta — Editor",
+    open_event: "recorder://editor-open-recording",
+    inner_size: (1280.0, 820.0),
+    min_inner_size: (960.0, 640.0),
+    error_context: "failed to open editor window",
+};
+
+const DEBUG_VIEWER_SPEC: FramedWindowSpec = FramedWindowSpec {
+    label: DEBUG_VIEWER_LABEL,
+    view: "debug-viewer",
+    title: "Acuta — Telemetry Debug Viewer",
+    open_event: "recorder://debug-viewer-open-folder",
+    inner_size: (1160.0, 760.0),
+    min_inner_size: (820.0, 560.0),
+    error_context: "failed to open telemetry debug viewer",
+};
+
+fn open_framed_window_blocking(
+    app: &AppHandle,
+    spec: &FramedWindowSpec,
+    folder: Option<String>,
+) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window(spec.label) {
+        show_and_focus_window(&existing);
+        if let Some(path) = folder {
+            let _ = app.emit(spec.open_event, path);
+        }
+        return Ok(());
+    }
+
+    let url = match folder {
+        Some(path) if !path.trim().is_empty() => format!(
+            "index.html?view={}&folder={}",
+            spec.view,
+            percent_encode_query(path.trim())
+        ),
+        _ => format!("index.html?view={}", spec.view),
+    };
+
+    let window = WebviewWindowBuilder::new(app, spec.label, WebviewUrl::App(url.into()))
+        .title(spec.title)
+        .inner_size(spec.inner_size.0, spec.inner_size.1)
+        .min_inner_size(spec.min_inner_size.0, spec.min_inner_size.1)
+        .center()
+        .decorations(true)
+        .resizable(true)
+        .visible(true)
+        .build()
+        .map_err(|e| format!("{}: {e}", spec.error_context))?;
+
+    let mode = apply_window_vibrancy(&window);
+    if let Some(st) = app.try_state::<AppState>() {
+        st.set_framed_vibrancy(mode);
+    }
+    let _ = window.set_focus();
+    Ok(())
+}
+
+pub(crate) fn open_editor_window_blocking(
+    app: &AppHandle,
+    recording_folder: Option<String>,
+) -> Result<(), String> {
+    open_framed_window_blocking(app, &EDITOR_WINDOW_SPEC, recording_folder)
+}
+
+pub(crate) fn open_telemetry_debug_viewer_blocking(
+    app: &AppHandle,
+    folder: Option<String>,
+) -> Result<(), String> {
+    open_framed_window_blocking(app, &DEBUG_VIEWER_SPEC, folder)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vibrancy_prefers_mica_then_acrylic_then_none() {
+        assert_eq!(
+            select_vibrancy(|| Ok::<(), &str>(()), || Ok::<(), &str>(())),
+            VibrancyMode::Mica
+        );
+        assert_eq!(
+            select_vibrancy(|| Err("win10"), || Ok::<(), &str>(())),
+            VibrancyMode::Acrylic
+        );
+        assert_eq!(
+            select_vibrancy(|| Err("win10"), || Err("unsupported")),
+            VibrancyMode::None
+        );
+    }
+
+    #[test]
+    fn capture_window_height_clamp_and_transparent_config_invariants() {
+        assert_eq!(clamp_capture_window_height(10.0), CAPTURE_WINDOW_MIN_HEIGHT);
+        assert_eq!(
+            clamp_capture_window_height(999.0),
+            CAPTURE_WINDOW_MAX_HEIGHT
+        );
+        assert_eq!(
+            clamp_capture_window_height(f64::NAN),
+            CAPTURE_WINDOW_DEFAULT_HEIGHT
+        );
+        assert_eq!(
+            clamp_capture_window_height(f64::INFINITY),
+            CAPTURE_WINDOW_DEFAULT_HEIGHT
+        );
+        assert_eq!(clamp_capture_window_height(180.0), 180.0);
+
+        let raw = include_str!("../tauri.conf.json");
+        let cfg: serde_json::Value = serde_json::from_str(raw).expect("parse tauri.conf.json");
+        let main = cfg.pointer("/app/windows/0").expect("main window config");
+        assert_eq!(
+            main.get("transparent").and_then(|v| v.as_bool()),
+            Some(true)
+        );
+        let h = main.get("height").and_then(|v| v.as_u64()).unwrap_or(999);
+        assert!(
+            h <= 120,
+            "main window initial height should hug capture bar, got {h}"
+        );
+    }
+}

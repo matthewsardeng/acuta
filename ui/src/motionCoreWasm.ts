@@ -53,10 +53,10 @@ export function triggerKindToCode(kind: AutoZoomTriggerKind): number {
 export function extractAutoZoomTriggersFromTimeline(
   timeline: TelemetryTimelineData | null,
   durationUs: number,
-  clickTimestampsUs: readonly number[],
+  clickTimestampsUs: ReadonlyArray<number>,
   sourceDims: { width: number; height: number },
-): AutoZoomTriggerEvent[] {
-  const out: AutoZoomTriggerEvent[] = [];
+): Array<AutoZoomTriggerEvent> {
+  const out: Array<AutoZoomTriggerEvent> = [];
   if (timeline) {
     for (const btn of timeline.buttons) {
       if (btn.action === "down") {
@@ -142,7 +142,7 @@ export interface CursorBakeInput {
   durationMs: number;
   config: CursorBakeConfig;
 
-  zoomSegments?: readonly ZoomSegment[];
+  zoomSegments?: ReadonlyArray<ZoomSegment>;
   sourceWidth?: number;
   sourceHeight?: number;
 }
@@ -213,7 +213,9 @@ export function smoothnessToSpring(smoothness: number): {
 }
 
 export function springToSmoothness(stiffness: number): number {
-  if (!Number.isFinite(stiffness) || stiffness <= 0) return 0;
+  if (!Number.isFinite(stiffness) || stiffness <= 0) {
+    return 0;
+  }
   const omega = Math.sqrt(stiffness);
   return Math.max(0, Math.min(1, (45.0 - omega) / 35.0));
 }
@@ -242,7 +244,7 @@ export function extractHookGapSpans(
     duration_ms?: number;
   }>,
 ): { gapStartUs: BigUint64Array; gapEndUs: BigUint64Array } {
-  const spans: HookGapSpan[] = [];
+  const spans: Array<HookGapSpan> = [];
   for (const ev of events) {
     if (ev.kind === "hook_gap" && typeof ev.duration_ms === "number") {
       const startUs = BigInt(Math.max(0, Math.round(ev.t_us)));
@@ -455,7 +457,7 @@ interface OutputPool {
   scratchX: number;
   scratchY: number;
   scratchGap: number;
-  channels: number[];
+  channels: Array<number>;
 }
 
 export class MotionCoreWasm {
@@ -481,7 +483,7 @@ export class MotionCoreWasm {
     }
     this.freeOutputPool();
     const e = this.exports;
-    const channels: number[] = [];
+    const channels: Array<number> = [];
     for (let i = 0; i < 11; i += 1) {
       channels.push(e.wasm_alloc_f32(needed));
     }
@@ -496,7 +498,9 @@ export class MotionCoreWasm {
   }
 
   private freeOutputPool(): void {
-    if (!this.outputPool) return;
+    if (!this.outputPool) {
+      return;
+    }
     const e = this.exports;
     const { capacity, scratchX, scratchY, scratchGap, channels } =
       this.outputPool;
@@ -669,7 +673,7 @@ export class MotionCoreWasm {
   private runCameraBakeInPool(
     pool: OutputPool,
     durationMs: number,
-    segments: readonly ZoomSegment[],
+    segments: ReadonlyArray<ZoomSegment>,
     sourceWidth: number,
     sourceHeight: number,
     cameraOmega: number,
@@ -775,7 +779,7 @@ export class MotionCoreWasm {
   bakeCameraTracks(
     cursorX: Float32Array,
     cursorY: Float32Array,
-    segments: readonly ZoomSegment[],
+    segments: ReadonlyArray<ZoomSegment>,
     sourceWidth: number,
     sourceHeight: number,
     cameraOmega = 10.0,
@@ -818,14 +822,14 @@ export class MotionCoreWasm {
   }
 
   generateAutoZoomSegments(
-    triggers: readonly AutoZoomTriggerEvent[],
-    keptSegments: readonly ZoomSegment[],
+    triggers: ReadonlyArray<AutoZoomTriggerEvent>,
+    keptSegments: ReadonlyArray<ZoomSegment>,
     durationUs: number,
     auto: AutoZoomSettings,
     sourceDims: { width: number; height: number },
     exportDims: { width: number; height: number },
     defaultDeadZonePx = 48.0,
-  ): ZoomSegment[] {
+  ): Array<ZoomSegment> {
     const e = this.exports;
     const trigLen = triggers.length;
     const kept = keptSegments.filter(
@@ -939,7 +943,7 @@ export class MotionCoreWasm {
       const op2 = new Float32Array(outMem, op2Ptr, count);
       const op3 = new Float32Array(outMem, op3Ptr, count);
 
-      const result: ZoomSegment[] = [];
+      const result: Array<ZoomSegment> = [];
       for (let i = 0; i < count; i += 1) {
         const startUs = Number(os[i]);
         const endUs = Number(oe[i]);

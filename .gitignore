@@ -20,3 +20,6 @@ test-results/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Local agent state & automation locks
+.antigravity/

@@ -67,7 +67,7 @@ interface GpuDeviceLike {
       dataLayout: { bytesPerRow: number; rowsPerImage?: number },
       size: [number, number],
     ): void;
-    submit(cmds: unknown[]): void;
+    submit(cmds: Array<unknown>): void;
   };
 }
 interface GpuCanvasContextLike {
@@ -161,7 +161,9 @@ export interface VideoFrameColorSpaceInfo {
 export function shouldCompensateBt709ExternalTransfer(
   cs: VideoFrameColorSpaceInfo | null | undefined,
 ): boolean {
-  if (!cs || cs.matrix !== "bt709") return false;
+  if (!cs || cs.matrix !== "bt709") {
+    return false;
+  }
   return cs.transfer !== "srgb" && cs.transfer !== "iec61966-2-1";
 }
 
@@ -172,9 +174,9 @@ export function srgbToLinearChannel(c: number): number {
 
 export function parseHexColorLinear(hex: string): [number, number, number] {
   const s = hex.trim().replace(/^#/, "");
-  let r = 0;
-  let g = 0;
-  let b = 0;
+  let r: number;
+  let g: number;
+  let b: number;
   if (s.length === 6) {
     r = Number.parseInt(s.slice(0, 2), 16);
     g = Number.parseInt(s.slice(2, 4), 16);
@@ -197,8 +199,12 @@ export function parseHexColorLinear(hex: string): [number, number, number] {
 }
 
 export function upscaleModeToFloat(mode: UpscaleMode): number {
-  if (mode === "fsr1_easu_rcas") return 2.0;
-  if (mode === "fsr1_easu") return 1.0;
+  if (mode === "fsr1_easu_rcas") {
+    return 2.0;
+  }
+  if (mode === "fsr1_easu") {
+    return 1.0;
+  }
   return 0.0;
 }
 
@@ -237,7 +243,9 @@ export function isCameraStaticHold(
     tracks.camCy.length,
     tracks.camZoom.length,
   );
-  if (len <= 1) return true;
+  if (len <= 1) {
+    return true;
+  }
   const idx = Math.min(len - 1, Math.max(0, Math.floor(timeUs / 1000)));
   const prev = Math.max(0, idx - 1);
   const next = Math.min(len - 1, idx + 1);
@@ -727,7 +735,7 @@ export class WebGpuPreviewRenderer {
     });
     device.queue.writeTexture(
       { texture: defaultBgTex },
-      new Uint16Array([0, 0, 0, 0x3c00]),
+      new Uint16Array([0, 0, 0, 0x3c_00]),
       { bytesPerRow: 8, rowsPerImage: 1 },
       [1, 1],
     );
@@ -767,7 +775,9 @@ export class WebGpuPreviewRenderer {
     height: number,
     rgbaSrgb: Uint8Array,
   ): void {
-    if (this.bgImageKey === key && this.bgImageTex) return;
+    if (this.bgImageKey === key && this.bgImageTex) {
+      return;
+    }
     const w = Math.max(1, Math.floor(width));
     const h = Math.max(1, Math.floor(height));
     const staging = this.device.createTexture({
@@ -870,7 +880,9 @@ export class WebGpuPreviewRenderer {
     height: number,
     rgba: Uint8Array,
   ): void {
-    if (this.cursorTexKey === key && this.cursorTex) return;
+    if (this.cursorTexKey === key && this.cursorTex) {
+      return;
+    }
     const w = Math.max(1, Math.floor(width));
     const h = Math.max(1, Math.floor(height));
     this.cursorTex?.destroy();
@@ -1000,7 +1012,9 @@ export class WebGpuPreviewRenderer {
     this.device.queue.writeBuffer(this.uniformBuf, 0, uniforms);
 
     const workingTex = this.workingTex;
-    if (!workingTex) return;
+    if (!workingTex) {
+      return;
+    }
 
     const enc = this.device.createCommandEncoder();
 

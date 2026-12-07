@@ -27,7 +27,7 @@ export const DEFAULT_GIF_MAX_WIDTH = 1280;
 export const DEFAULT_GIF_QUALITY = 90;
 export const GIF_FPS_OPTIONS = [50, 33, 25] as const;
 
-export const EXPORT_PRESETS: readonly ExportPresetOption[] = [
+export const EXPORT_PRESETS: ReadonlyArray<ExportPresetOption> = [
   {
     id: "web",
     label: "Web (MP4 H.264)",
@@ -156,8 +156,12 @@ export function getExportPreset(id: string): ExportPresetOption {
 }
 
 export function snapGifFps(fps: number): 50 | 33 | 25 {
-  if (fps >= 42) return 50;
-  if (fps >= 29) return 33;
+  if (fps >= 42) {
+    return 50;
+  }
+  if (fps >= 29) {
+    return 33;
+  }
   return 25;
 }
 
@@ -200,7 +204,7 @@ export function resolveEffectiveOutputDimensions(
 export function getAvailableFpsOptions(
   presetId: ExportPresetId,
   sourceFpsHint: number,
-): number[] {
+): Array<number> {
   if (presetId === "gif") {
     return [...GIF_FPS_OPTIONS];
   }
@@ -275,12 +279,20 @@ export function estimateExportFileSizeBytes(params: {
 }
 
 export function formatFileSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return "0 B";
+  }
+  if (bytes < 1024) {
+    return `${Math.round(bytes)} B`;
+  }
   const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(kb >= 100 ? 0 : 1)} KB`;
+  if (kb < 1024) {
+    return `${kb.toFixed(kb >= 100 ? 0 : 1)} KB`;
+  }
   const mb = kb / 1024;
-  if (mb < 1024) return `${mb.toFixed(mb >= 100 ? 0 : 1)} MB`;
+  if (mb < 1024) {
+    return `${mb.toFixed(mb >= 100 ? 0 : 1)} MB`;
+  }
   const gb = mb / 1024;
   return `${gb.toFixed(2)} GB`;
 }
@@ -305,19 +317,29 @@ export function formatEtaMs(etaMs: number | null | undefined): string {
   if (etaMs === null || etaMs === undefined || !Number.isFinite(etaMs)) {
     return "Estimating…";
   }
-  if (etaMs <= 0) return "Finishing…";
-  if (etaMs < 1000) return "< 1s left";
+  if (etaMs <= 0) {
+    return "Finishing…";
+  }
+  if (etaMs < 1000) {
+    return "< 1s left";
+  }
   const totalSec = Math.ceil(etaMs / 1000);
-  if (totalSec < 60) return `${totalSec}s left`;
+  if (totalSec < 60) {
+    return `${totalSec}s left`;
+  }
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
   return `${mins}m ${String(secs).padStart(2, "0")}s left`;
 }
 
 export function formatElapsedDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return "0.0s";
+  if (!Number.isFinite(ms) || ms < 0) {
+    return "0.0s";
+  }
   const sec = ms / 1000;
-  if (sec < 60) return `${sec.toFixed(1)}s`;
+  if (sec < 60) {
+    return `${sec.toFixed(1)}s`;
+  }
   const mins = Math.floor(sec / 60);
   const rem = Math.round(sec % 60);
   return `${mins}m ${String(rem).padStart(2, "0")}s`;
@@ -330,12 +352,12 @@ export function isExportActive(phase: ExportJobPhase): boolean {
 export function sanitizeExportFilenameStem(raw: string): string {
   const cleaned = raw
     .trim()
-    .replace(/\./g, "_")
-    .replace(/[^a-zA-Z0-9\-_ ]/g, "")
+    .replaceAll(".", "_")
+    .replaceAll(/[^a-zA-Z0-9\-_ ]/g, "")
     .slice(0, 96)
     .trim()
-    .replace(/^_+|_+$/g, "")
-    .replace(/\s+/g, "_");
+    .replaceAll(/^_+|_+$/g, "")
+    .replaceAll(/\s+/g, "_");
   return cleaned || "recording_export";
 }
 
@@ -343,9 +365,9 @@ export function buildDefaultExportFilename(
   recordingFolder: string,
   presetId: ExportPresetId,
 ): string {
-  const normalized = recordingFolder.replace(/\\/g, "/").replace(/\/+$/, "");
+  const normalized = recordingFolder.replaceAll("\\", "/").replace(/\/+$/, "");
   const parts = normalized.split("/");
-  const base = parts[parts.length - 1] || "recording";
+  const base = parts.at(-1) || "recording";
   return sanitizeExportFilenameStem(`${base}_${presetId}`);
 }
 

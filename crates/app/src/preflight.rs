@@ -1,4 +1,4 @@
-use capture_win::{DisplayInfo, WindowSecurityStatus};
+use capture_win::{DisplayInfo, WindowAvailability, WindowSecurityStatus};
 use encode::{
     compute_bitrate_ceiling_bps, EncoderCapabilityProfile, QualityMode, ThroughputAdvisory,
 };
@@ -27,6 +27,7 @@ pub enum PreflightNoticeKind {
     HdrSdrTonemap,
     ElevatedWindow,
     DrmProtected,
+    WindowUnavailable,
     ThroughputExceeded,
 }
 
@@ -146,6 +147,7 @@ pub fn build_preflight_report(
     include_audio: bool,
     display: Option<&DisplayInfo>,
     window_security: Option<WindowSecurityStatus>,
+    window_availability: Option<WindowAvailability>,
     encoder_profile: Option<&EncoderCapabilityProfile>,
 ) -> PreflightReport {
     let est_mb_per_min = estimate_mb_per_min(width, height, target_fps, mode, include_audio);
@@ -211,6 +213,29 @@ pub fn build_preflight_report(
         }
     }
 
+    match window_availability {
+        Some(WindowAvailability::Closed) => notices.push(PreflightNotice {
+            kind: PreflightNoticeKind::WindowUnavailable,
+            severity: NoticeSeverity::Critical,
+            message: "Selected window was closed.".to_string(),
+            action_hint: Some("Choose another open window.".to_string()),
+        }),
+        Some(WindowAvailability::Minimized) => notices.push(PreflightNotice {
+            kind: PreflightNoticeKind::WindowUnavailable,
+            severity: NoticeSeverity::Warning,
+            message: "Selected window is minimized and cannot be captured until restored."
+                .to_string(),
+            action_hint: Some("Restore the window from the taskbar or choose another.".to_string()),
+        }),
+        Some(WindowAvailability::HiddenOrCloaked) => notices.push(PreflightNotice {
+            kind: PreflightNoticeKind::WindowUnavailable,
+            severity: NoticeSeverity::Warning,
+            message: "Selected window is hidden or on another desktop.".to_string(),
+            action_hint: Some("Bring the window into view or choose another.".to_string()),
+        }),
+        Some(WindowAvailability::Capturable) | None => {}
+    }
+
     if let Some(adv) = throughput.as_ref() {
         if !adv.sustainable {
             if let Some(warning) = &adv.warning {
@@ -226,7 +251,15 @@ pub fn build_preflight_report(
         }
     }
 
-    let can_start = disk.severity != DiskSpaceSeverity::Critical;
+    let window_blocked = matches!(
+        window_availability,
+        Some(
+            WindowAvailability::Closed
+                | WindowAvailability::Minimized
+                | WindowAvailability::HiddenOrCloaked
+        )
+    );
+    let can_start = disk.severity != DiskSpaceSeverity::Critical && !window_blocked;
     PreflightReport {
         disk,
         throughput,
@@ -318,6 +351,7 @@ mod tests {
             true,
             Some(&hdr_display),
             Some(sec),
+            Some(WindowAvailability::Capturable),
             Some(&profile),
         );
 
@@ -342,12 +376,43 @@ mod tests {
             None,
             None,
             None,
+            None,
         );
         assert!(!report.can_start);
         assert!(report
             .notices
             .iter()
             .any(|n| n.kind == PreflightNoticeKind::DiskCritical));
+    }
+
+    #[test]
+    fn unavailable_window_states_block_can_start_with_clear_notices() {
+        for avail in [
+            WindowAvailability::Closed,
+            WindowAvailability::Minimized,
+            WindowAvailability::HiddenOrCloaked,
+        ] {
+            let report = build_preflight_report(
+                50 * 1024 * 1024 * 1024,
+                1280,
+                720,
+                60.0,
+                QualityMode::Standard,
+                true,
+                None,
+                None,
+                Some(avail),
+                None,
+            );
+            assert!(!report.can_start, "expected can_start=false for {avail:?}");
+            assert!(
+                report
+                    .notices
+                    .iter()
+                    .any(|n| n.kind == PreflightNoticeKind::WindowUnavailable),
+                "expected WindowUnavailable notice for {avail:?}"
+            );
+        }
     }
 
     #[cfg(target_os = "windows")]

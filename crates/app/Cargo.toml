@@ -1,8 +1,13 @@
 [package]
 name = "recorder-app"
+default-run = "acuta"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[[bin]]
+name = "acuta"
+path = "src/main.rs"
 
 [lib]
 name = "recorder_app_lib"

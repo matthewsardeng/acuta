@@ -22,7 +22,7 @@ use windows::Graphics::Capture::{
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{E_ACCESSDENIED, HWND, RECT};
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_TEXTURE2D_DESC,
 };
@@ -120,7 +120,10 @@ impl WgcCaptureSource {
         })?;
         if item_size.Width <= 0 || item_size.Height <= 0 {
             if let CaptureTarget::Window { hwnd } = config.target {
-                return Err(CaptureError::InvalidWindow(hwnd));
+                return Err(CaptureError::BackendUnavailable {
+                    backend: ResolvedBackend::Wgc,
+                    reason: format!("window {hwnd:#x} has no active DWM WGC surface (0x0)"),
+                });
             }
             return Err(CaptureError::Platform(format!(
                 "GraphicsCaptureItem reported non-positive size {}x{}",
@@ -130,7 +133,26 @@ impl WgcCaptureSource {
 
         let (output_width, output_height) = match crop_rect {
             Some(rel) => (rel.width, rel.height),
-            None => (item_size.Width as u32, item_size.Height as u32),
+            None => {
+                let raw_w = item_size.Width as u32;
+                let raw_h = item_size.Height as u32;
+                if matches!(config.target, CaptureTarget::Window { .. }) {
+                    (
+                        if raw_w >= 16 {
+                            raw_w - (raw_w % 2)
+                        } else {
+                            raw_w
+                        },
+                        if raw_h >= 16 {
+                            raw_h - (raw_h % 2)
+                        } else {
+                            raw_h
+                        },
+                    )
+                } else {
+                    (raw_w, raw_h)
+                }
+            }
         };
 
         let metadata = CaptureMetadata {
@@ -422,8 +444,16 @@ impl CaptureSource for WgcCaptureSource {
                 let cropped = cropped?;
                 (cropped, crop_rel.width, crop_rel.height, None)
             } else {
-                let content_w = (content_size.Width.max(1) as u32).min(src_desc.Width);
-                let content_h = (content_size.Height.max(1) as u32).min(src_desc.Height);
+                let mut content_w = (content_size.Width.max(1) as u32).min(src_desc.Width);
+                let mut content_h = (content_size.Height.max(1) as u32).min(src_desc.Height);
+                if matches!(self.config.target, CaptureTarget::Window { .. }) {
+                    if content_w >= 2 {
+                        content_w -= content_w % 2;
+                    }
+                    if content_h >= 2 {
+                        content_h -= content_h % 2;
+                    }
+                }
                 if src_desc.Width != content_w || src_desc.Height != content_h {
                     let content_rect = RectPx {
                         x: 0,
@@ -549,13 +579,34 @@ fn resolve_wgc_target(
             if *hwnd == 0 {
                 return Err(CaptureError::InvalidWindow(*hwnd));
             }
+            match crate::window::inspect_window_availability(*hwnd) {
+                crate::window::WindowAvailability::Closed => {
+                    return Err(CaptureError::WindowClosed(*hwnd));
+                }
+                crate::window::WindowAvailability::Minimized => {
+                    return Err(CaptureError::WindowMinimized(*hwnd));
+                }
+                crate::window::WindowAvailability::HiddenOrCloaked => {
+                    return Err(CaptureError::Platform(format!(
+                        "selected window ({hwnd:#x}) is hidden or cloaked"
+                    )));
+                }
+                crate::window::WindowAvailability::Capturable => {}
+            }
+            if crate::window::inspect_window_security(*hwnd).is_elevated {
+                return Err(CaptureError::ElevatedWindow);
+            }
             let win_hwnd = HWND(*hwnd as *mut c_void);
             if !unsafe { IsWindow(Some(win_hwnd)).as_bool() } {
-                return Err(CaptureError::InvalidWindow(*hwnd));
+                return Err(CaptureError::WindowClosed(*hwnd));
             }
             let item: GraphicsCaptureItem =
                 unsafe { interop.CreateForWindow(win_hwnd) }.map_err(|e| {
-                    CaptureError::Platform(format!("CreateForWindow({hwnd:#x}) failed: {e}"))
+                    if e.code() == E_ACCESSDENIED {
+                        CaptureError::ElevatedWindow
+                    } else {
+                        CaptureError::Platform(format!("CreateForWindow({hwnd:#x}) failed: {e}"))
+                    }
                 })?;
 
             let mut rect = RECT::default();

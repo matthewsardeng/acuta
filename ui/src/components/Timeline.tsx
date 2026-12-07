@@ -7,14 +7,14 @@ import {
   onCleanup,
   onMount,
 } from "solid-js";
-import { type EditorSelection, totalKeptDurationUs } from "../editorModel";
+import { totalKeptDurationUs } from "../editorModel";
+import type { EditorSelection } from "../editorModel";
 import type { EditRange, ZoomSegment } from "../ipc";
 import { formatTimecodeUs } from "../telemetryDebugModel";
 import {
   DEFAULT_SNAP_THRESHOLD_PX,
   MAX_TIMELINE_ZOOM,
   MIN_TIMELINE_ZOOM,
-  type SnapTarget,
   clampUs,
   collectSnapTargets,
   computeDeletedRanges,
@@ -33,6 +33,7 @@ import {
   trimEndEdit,
   trimStartEdit,
 } from "../timelineModel";
+import type { SnapTarget } from "../timelineModel";
 import { exceedsLosslessZoom } from "../zoom";
 import {
   CutIcon,
@@ -50,15 +51,19 @@ export interface TimelineProps {
   frameRateHint: number;
   currentTimeUs: number;
   isPlaying: boolean;
-  edits: readonly EditRange[];
-  zoomSegments: readonly ZoomSegment[];
-  clickTimestampsUs: readonly number[];
+  edits: ReadonlyArray<EditRange>;
+  zoomSegments: ReadonlyArray<ZoomSegment>;
+  clickTimestampsUs: ReadonlyArray<number>;
   losslessZoomLimit: number;
   selection: EditorSelection;
   onSelect: (sel: EditorSelection) => void;
   onTogglePlay: () => void;
   onSeek: (sourceUs: number) => void;
-  onCommitEdits: (label: string, edits: EditRange[], mergeKey?: string) => void;
+  onCommitEdits: (
+    label: string,
+    edits: Array<EditRange>,
+    mergeKey?: string,
+  ) => void;
   onAddZoomAtPlayhead: () => void;
   onUpdateZoomSegment: (
     id: string,
@@ -108,7 +113,7 @@ export function Timeline(props: TimelineProps) {
 
   const safeDurationUs = createMemo(() => Math.max(1, props.durationUs));
   const frameDurationUs = createMemo(() =>
-    Math.max(1_000, Math.round(1_000_000 / Math.max(1, props.frameRateHint))),
+    Math.max(1000, Math.round(1_000_000 / Math.max(1, props.frameRateHint))),
   );
   const trackWidthPx = createMemo(() =>
     Math.max(240, Math.round(viewportWidth() * timelineZoom())),
@@ -140,7 +145,9 @@ export function Timeline(props: TimelineProps) {
   } | null>(() => {
     const a = cutMarkInUs();
     const b = cutMarkOutUs();
-    if (a === null || b === null) return null;
+    if (a === null || b === null) {
+      return null;
+    }
     const startUs = Math.min(a, b);
     const endUs = Math.max(a, b);
     return endUs > startUs ? { startUs, endUs } : null;
@@ -149,7 +156,9 @@ export function Timeline(props: TimelineProps) {
   const usToPx = (us: number) => clampUs(us, 0, safeDurationUs()) * pxPerUs();
 
   const clientXToRawUs = (clientX: number): number => {
-    if (!trackRef) return props.currentTimeUs;
+    if (!trackRef) {
+      return props.currentTimeUs;
+    }
     const rect = trackRef.getBoundingClientRect();
     const x = Math.max(0, Math.min(rect.width, clientX - rect.left));
     return clampUs(x / pxPerUs(), 0, safeDurationUs());
@@ -178,7 +187,9 @@ export function Timeline(props: TimelineProps) {
   };
 
   const updatePlayheadVisual = (timeUs: number) => {
-    if (!playheadRef) return;
+    if (!playheadRef) {
+      return;
+    }
     const x = Math.round(usToPx(timeUs) * 100) / 100;
     playheadRef.style.transform = `translate3d(${x}px, 0, 0)`;
   };
@@ -191,7 +202,9 @@ export function Timeline(props: TimelineProps) {
 
   const applyMarkedCut = () => {
     const sel = activeCutSelection();
-    if (!sel) return;
+    if (!sel) {
+      return;
+    }
     const next = cutRangeFromEdits(
       props.edits,
       sel.startUs,
@@ -227,7 +240,9 @@ export function Timeline(props: TimelineProps) {
 
   const processDragAtClientX = (clientX: number) => {
     const drag = activeDrag;
-    if (!drag) return;
+    if (!drag) {
+      return;
+    }
     const rawUs = clientXToRawUs(clientX);
 
     if (drag.kind === "scrub") {
@@ -334,7 +349,9 @@ export function Timeline(props: TimelineProps) {
 
   const scheduleDragProcess = (clientX: number) => {
     pendingClientX = clientX;
-    if (dragRafId !== null) return;
+    if (dragRafId !== null) {
+      return;
+    }
     dragRafId = requestAnimationFrame(() => {
       dragRafId = null;
       if (pendingClientX !== null) {
@@ -346,7 +363,9 @@ export function Timeline(props: TimelineProps) {
   };
 
   const beginDrag = (e: PointerEvent, mode: DragMode) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0) {
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     activeDrag = mode;
@@ -356,12 +375,16 @@ export function Timeline(props: TimelineProps) {
   };
 
   const onDragPointerMove = (e: PointerEvent) => {
-    if (!activeDrag) return;
+    if (!activeDrag) {
+      return;
+    }
     scheduleDragProcess(e.clientX);
   };
 
   const endDrag = (e: PointerEvent) => {
-    if (!activeDrag) return;
+    if (!activeDrag) {
+      return;
+    }
     if (dragRafId !== null) {
       cancelAnimationFrame(dragRafId);
       dragRafId = null;
@@ -405,7 +428,9 @@ export function Timeline(props: TimelineProps) {
         cutMarkOutUs: cutMarkOutUs(),
       },
     );
-    if (!action) return false;
+    if (!action) {
+      return false;
+    }
 
     e.preventDefault();
     switch (action.type) {
@@ -517,7 +542,9 @@ export function Timeline(props: TimelineProps) {
 
   createEffect(() => {
     const canvas = canvasRef;
-    if (!canvas) return;
+    if (!canvas) {
+      return;
+    }
     const width = trackWidthPx();
     const height = CANVAS_HEIGHT_PX;
     const dpr = Math.max(1, window.devicePixelRatio || 1);
@@ -530,7 +557,9 @@ export function Timeline(props: TimelineProps) {
     }
 
     const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    if (!ctx) {
+      return;
+    }
 
     ctx.save();
     ctx.scale(dpr, dpr);
@@ -551,7 +580,7 @@ export function Timeline(props: TimelineProps) {
 
     const ruler = computeRulerTicks(dur, width);
     ctx.font =
-      '500 10px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+      '500 10px "Cascadia Mono", ui-monospace, SFMono-Regular, Consolas, monospace';
     ctx.textBaseline = "top";
     for (const tick of ruler.ticks) {
       const x = Math.round(tick.timeUs * scale) + 0.5;
@@ -844,44 +873,49 @@ export function Timeline(props: TimelineProps) {
           </div>
         </div>
 
-        <fieldset
-          class="editor-timeline__selectors"
-          aria-label="Inspector target"
-        >
-          <button
-            type="button"
-            class="bar-chip timeline-chip"
-            aria-pressed={props.selection.kind === "clip"}
-            onClick={() => props.onSelect({ kind: "clip" })}
+        <div class="editor-timeline__transport">
+          <fieldset
+            class="editor-timeline__selectors"
+            aria-label="Inspector target"
           >
-            <TrimIcon size={20} active={props.selection.kind === "clip"} />
-            <span>Clip</span>
-          </button>
-          <button
-            type="button"
-            class="bar-chip timeline-chip"
-            aria-pressed={props.selection.kind === "cursor"}
-            onClick={() => props.onSelect({ kind: "cursor" })}
-          >
-            Cursor
-          </button>
-          <button
-            type="button"
-            class="bar-chip timeline-chip"
-            aria-pressed={props.selection.kind === "frame"}
-            onClick={() => props.onSelect({ kind: "frame" })}
-          >
-            Frame
-          </button>
-          <button
-            type="button"
-            class="bar-chip timeline-chip"
-            aria-pressed={props.selection.kind === "audio"}
-            onClick={() => props.onSelect({ kind: "audio" })}
-          >
-            <SpeakerIcon size={20} active={props.selection.kind === "audio"} />
-            <span>Audio</span>
-          </button>
+            <button
+              type="button"
+              class="bar-chip timeline-chip"
+              aria-pressed={props.selection.kind === "clip"}
+              onClick={() => props.onSelect({ kind: "clip" })}
+            >
+              <TrimIcon size={20} active={props.selection.kind === "clip"} />
+              <span>Clip</span>
+            </button>
+            <button
+              type="button"
+              class="bar-chip timeline-chip"
+              aria-pressed={props.selection.kind === "cursor"}
+              onClick={() => props.onSelect({ kind: "cursor" })}
+            >
+              Cursor
+            </button>
+            <button
+              type="button"
+              class="bar-chip timeline-chip"
+              aria-pressed={props.selection.kind === "frame"}
+              onClick={() => props.onSelect({ kind: "frame" })}
+            >
+              Frame
+            </button>
+            <button
+              type="button"
+              class="bar-chip timeline-chip"
+              aria-pressed={props.selection.kind === "audio"}
+              onClick={() => props.onSelect({ kind: "audio" })}
+            >
+              <SpeakerIcon
+                size={20}
+                active={props.selection.kind === "audio"}
+              />
+              <span>Audio</span>
+            </button>
+          </fieldset>
           <button
             type="button"
             class="bar-chip timeline-chip"
@@ -891,7 +925,7 @@ export function Timeline(props: TimelineProps) {
             <ZoomInIcon size={20} />
             <span>Zoom</span>
           </button>
-        </fieldset>
+        </div>
       </div>
 
       <div
@@ -1161,7 +1195,9 @@ export function Timeline(props: TimelineProps) {
             onPointerUp={endDrag}
             onPointerCancel={endDrag}
             onKeyDown={(e) => {
-              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") {
+                return;
+              }
               e.preventDefault();
               e.stopPropagation();
               const step = e.shiftKey ? 1_000_000 : 100_000;
@@ -1187,7 +1223,9 @@ export function Timeline(props: TimelineProps) {
             onPointerUp={endDrag}
             onPointerCancel={endDrag}
             onKeyDown={(e) => {
-              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") {
+                return;
+              }
               e.preventDefault();
               e.stopPropagation();
               const step = e.shiftKey ? 1_000_000 : 100_000;

@@ -32,6 +32,7 @@ pub enum CaptureBackendKind {
 pub enum ResolvedBackend {
     Wgc,
     DxgiDesktopDuplication,
+    GdiPrintWindow,
 }
 
 impl fmt::Display for ResolvedBackend {
@@ -39,6 +40,7 @@ impl fmt::Display for ResolvedBackend {
         match self {
             Self::Wgc => write!(f, "WGC"),
             Self::DxgiDesktopDuplication => write!(f, "DXGI Desktop Duplication"),
+            Self::GdiPrintWindow => write!(f, "GDI PrintWindow"),
         }
     }
 }
@@ -150,6 +152,9 @@ impl CropBox {
 pub enum CaptureError {
     DisplayNotFound(String),
     InvalidWindow(isize),
+    WindowClosed(isize),
+    WindowMinimized(isize),
+    ElevatedWindow,
     InvalidRegion(String),
     RegionSpansMultipleMonitors {
         region: RectPx,
@@ -170,6 +175,14 @@ impl fmt::Display for CaptureError {
         match self {
             Self::DisplayNotFound(id) => write!(f, "display not found: {id}"),
             Self::InvalidWindow(hwnd) => write!(f, "invalid or uncapturable window handle: {hwnd:#x}"),
+            Self::WindowClosed(hwnd) => write!(f, "selected window ({hwnd:#x}) was closed"),
+            Self::WindowMinimized(_) => {
+                write!(f, "selected window is minimized; restore it before recording")
+            }
+            Self::ElevatedWindow => write!(
+                f,
+                "selected window is running as Administrator; run Acuta as Administrator to capture it"
+            ),
             Self::InvalidRegion(msg) => write!(f, "invalid capture region: {msg}"),
             Self::RegionSpansMultipleMonitors { region } => write!(
                 f,
