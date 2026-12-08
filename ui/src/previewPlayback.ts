@@ -70,7 +70,7 @@ export function computeDecodePlan(
     return { kind: "hit", startIndex: 0, endIndex: 0 };
   }
   const clampedTarget = Math.min(samples.length - 1, Math.max(0, targetIndex));
-  if (clampedTarget === lastDecodedIndex) {
+  if (!needsKeyframe && clampedTarget === lastDecodedIndex) {
     return {
       kind: "hit",
       startIndex: clampedTarget,
@@ -208,17 +208,20 @@ export async function checkWebCodecsSupport(
 
 export class WebCodecsPreviewController {
   private decoder: VideoDecoder | null = null;
+  private decoderConfig: VideoDecoderConfig | null = null;
+  private recoveryAttempts = 0;
   private decoderNeedsKeyframe = true;
   private lastDecodedIndex = -1;
   private lastFedIndex = -1;
   private frameCache = new Map<number, VideoFrame>();
-  private readonly maxCacheFrames = 12;
+  private readonly maxCacheFrames = 3;
   private sampleCache = new Map<number, BinaryBatchSample>();
   private readonly maxCachedSamples = 512;
-  private readonly decodeLookahead = 6;
-  private readonly maxDecodeQueueSize = 8;
+  private readonly decodeLookahead = 2;
+  private readonly maxDecodeQueueSize = 4;
   private prefetchInFlight = false;
   private staticSeekActive = false;
+  private lastStaticSeekFrame: VideoFrame | null = null;
 
   private activeFrame: VideoFrame | null = null;
   private busy = false;
@@ -251,6 +254,30 @@ export class WebCodecsPreviewController {
     hardwareAcceleration: "prefer-hardware" | "prefer-software",
   ): Promise<void> {
     const description = decodeBase64ToBytes(this.index.description_b64);
+    this.decoderConfig = {
+      codec: this.index.codec,
+      codedWidth: this.index.width,
+      codedHeight: this.index.height,
+      description: description.byteLength > 0 ? description : undefined,
+      hardwareAcceleration,
+      optimizeForLatency: true,
+    };
+    this.recoveryAttempts = 0;
+    this.createAndConfigureDecoder();
+  }
+
+  private createAndConfigureDecoder(): void {
+    if (!this.decoderConfig) {
+      return;
+    }
+    if (this.decoder) {
+      try {
+        this.decoder.close();
+      } catch {
+        /* already closed */
+      }
+      this.decoder = null;
+    }
     const decoder = new VideoDecoder({
       output: (frame) => this.handleDecodedFrame(frame),
       error: () => {
@@ -259,18 +286,108 @@ export class WebCodecsPreviewController {
           this.pendingResolve = null;
           r(null);
         }
+        if (!this.disposed && this.recoveryAttempts < 3) {
+          this.recoveryAttempts += 1;
+          this.clearFrameCache(true);
+          try {
+            this.createAndConfigureDecoder();
+          } catch {
+            /* recovery failed */
+          }
+        }
       },
     });
-    decoder.configure({
-      codec: this.index.codec,
-      codedWidth: this.index.width,
-      codedHeight: this.index.height,
-      description: description.byteLength > 0 ? description : undefined,
-      hardwareAcceleration,
-      optimizeForLatency: true,
-    });
+    decoder.configure(this.decoderConfig);
     this.decoder = decoder;
     this.decoderNeedsKeyframe = true;
+    this.lastFedIndex = -1;
+  }
+
+  private resetDecoder(): void {
+    if (!this.decoderConfig) {
+      this.decoderNeedsKeyframe = true;
+      this.lastFedIndex = -1;
+      return;
+    }
+    if (this.decoder && this.decoder.state === "configured") {
+      try {
+        this.decoder.reset();
+        this.decoder.configure(this.decoderConfig);
+        this.decoderNeedsKeyframe = true;
+        this.lastFedIndex = -1;
+        return;
+      } catch {
+        /* fall through to recreate */
+      }
+    }
+    try {
+      this.createAndConfigureDecoder();
+    } catch {
+      this.decoderNeedsKeyframe = true;
+      this.lastFedIndex = -1;
+    }
+  }
+
+  private isFrameCached(frame: VideoFrame): boolean {
+    for (const v of this.frameCache.values()) {
+      if (v === frame) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private setActiveFrame(next: VideoFrame | null): void {
+    const old = this.activeFrame;
+    this.activeFrame = next;
+    if (old && old !== next && !this.isFrameCached(old)) {
+      try {
+        old.close();
+      } catch {
+        /* already closed */
+      }
+    }
+  }
+
+  private pruneFramesBefore(minKeepIdx: number): void {
+    for (const [idx, frame] of this.frameCache.entries()) {
+      if (idx < minKeepIdx && frame !== this.activeFrame) {
+        this.frameCache.delete(idx);
+        try {
+          frame.close();
+        } catch {
+          /* already closed */
+        }
+      }
+    }
+  }
+
+  private clearFrameCache(keepActive = true): void {
+    for (const [idx, frame] of this.frameCache.entries()) {
+      this.frameCache.delete(idx);
+      if (!keepActive || frame !== this.activeFrame) {
+        try {
+          frame.close();
+        } catch {
+          /* already closed */
+        }
+      }
+    }
+  }
+
+  private clearLastStaticSeekFrame(): void {
+    if (
+      this.lastStaticSeekFrame &&
+      this.lastStaticSeekFrame !== this.activeFrame &&
+      !this.isFrameCached(this.lastStaticSeekFrame)
+    ) {
+      try {
+        this.lastStaticSeekFrame.close();
+      } catch {
+        /* already closed */
+      }
+    }
+    this.lastStaticSeekFrame = null;
   }
 
   private handleDecodedFrame(frame: VideoFrame): void {
@@ -282,10 +399,7 @@ export class WebCodecsPreviewController {
     const sampleIdx = findSampleIndexAtTime(this.index.samples, ts);
 
     if (!this.staticSeekActive) {
-      if (sampleIdx >= 0) {
-        this.cacheFrame(sampleIdx, frame);
-        this.lastDecodedIndex = Math.max(this.lastDecodedIndex, sampleIdx);
-      } else {
+      if (sampleIdx < 0) {
         frame.close();
         return;
       }
@@ -294,11 +408,22 @@ export class WebCodecsPreviewController {
         this.currentTimeUs,
       );
       if (
+        sampleIdx < curIdx - 1 &&
+        this.activeFrame &&
+        this.activeFrame.timestamp >= ts
+      ) {
+        frame.close();
+        return;
+      }
+      this.cacheFrame(sampleIdx, frame);
+      this.lastDecodedIndex = Math.max(this.lastDecodedIndex, sampleIdx);
+      if (
         !this.activeFrame ||
         (sampleIdx <= curIdx && ts >= this.activeFrame.timestamp)
       ) {
-        this.activeFrame = frame;
+        this.setActiveFrame(frame);
       }
+      this.pruneFramesBefore(curIdx);
       if (
         this.pendingResolve &&
         (this.pendingTargetPtsUs < 0 || ts >= this.pendingTargetPtsUs - 1500)
@@ -315,33 +440,19 @@ export class WebCodecsPreviewController {
       Math.abs(ts - this.pendingTargetPtsUs) <= 1500;
 
     if (isTarget) {
+      this.clearLastStaticSeekFrame();
       if (sampleIdx >= 0) {
         this.cacheFrame(sampleIdx, frame);
-      } else if (this.activeFrame && this.activeFrame !== frame) {
-        let cached = false;
-        for (const v of this.frameCache.values()) {
-          if (v === this.activeFrame) {
-            cached = true;
-            break;
-          }
-        }
-        if (!cached) {
-          this.activeFrame.close();
-        }
       }
-      this.activeFrame = frame;
+      this.setActiveFrame(frame);
       if (this.pendingResolve) {
         const resolve = this.pendingResolve;
         this.pendingResolve = null;
         resolve(frame);
       }
-    } else if (
-      sampleIdx >= 0 &&
-      this.pendingTargetPtsUs >= 0 &&
-      ts > this.pendingTargetPtsUs - 200_000 &&
-      ts < this.pendingTargetPtsUs
-    ) {
-      this.cacheFrame(sampleIdx, frame);
+    } else if (this.pendingTargetPtsUs >= 0 && ts < this.pendingTargetPtsUs) {
+      this.clearLastStaticSeekFrame();
+      this.lastStaticSeekFrame = frame;
     } else {
       frame.close();
     }
@@ -350,18 +461,48 @@ export class WebCodecsPreviewController {
   private cacheFrame(index: number, frame: VideoFrame): void {
     const existing = this.frameCache.get(index);
     if (existing && existing !== frame) {
-      existing.close();
+      if (existing === this.activeFrame) {
+        this.activeFrame = frame;
+      }
+      try {
+        existing.close();
+      } catch {
+        /* already closed */
+      }
     }
     this.frameCache.set(index, frame);
+    if (this.frameCache.size <= this.maxCacheFrames) {
+      return;
+    }
+    const curIdx = findSampleIndexAtTime(
+      this.index.samples,
+      this.currentTimeUs,
+    );
     while (this.frameCache.size > this.maxCacheFrames) {
-      const oldestKey = this.frameCache.keys().next().value;
-      if (oldestKey === undefined) {
+      let evictKey: number | undefined;
+      let worstScore = -1;
+      for (const [k, v] of this.frameCache.entries()) {
+        if (k === index || v === this.activeFrame) {
+          continue;
+        }
+        const score =
+          k < curIdx ? 1_000_000 + (curIdx - k) : Math.abs(k - curIdx);
+        if (score > worstScore) {
+          worstScore = score;
+          evictKey = k;
+        }
+      }
+      if (evictKey === undefined) {
         break;
       }
-      const old = this.frameCache.get(oldestKey);
-      this.frameCache.delete(oldestKey);
+      const old = this.frameCache.get(evictKey);
+      this.frameCache.delete(evictKey);
       if (old && old !== this.activeFrame) {
-        old.close();
+        try {
+          old.close();
+        } catch {
+          /* already closed */
+        }
       }
     }
   }
@@ -502,15 +643,16 @@ export class WebCodecsPreviewController {
       if (targetIdx >= 0) {
         const cached = this.frameCache.get(targetIdx);
         if (cached) {
-          this.activeFrame = cached;
+          this.setActiveFrame(cached);
+          this.pruneFramesBefore(targetIdx);
           this.renderCurrentFrame(false);
         }
         if (
           targetIdx < this.lastFedIndex - this.maxCacheFrames ||
           targetIdx > this.lastFedIndex + this.decodeLookahead
         ) {
-          this.decoderNeedsKeyframe = true;
-          this.lastFedIndex = -1;
+          this.clearFrameCache(true);
+          this.resetDecoder();
         }
         void this.pumpPlaybackDecode(targetIdx);
       }
@@ -566,16 +708,35 @@ export class WebCodecsPreviewController {
         );
 
         let feedStart = -1;
+        const targetKf = this.index.samples[clampedTarget].keyframe_index;
         if (
           this.decoderNeedsKeyframe ||
           this.lastFedIndex < 0 ||
           clampedTarget < this.lastFedIndex - this.maxCacheFrames
         ) {
-          feedStart = this.index.samples[clampedTarget].keyframe_index;
+          if (clampedTarget < this.lastFedIndex - this.maxCacheFrames) {
+            this.clearFrameCache(true);
+            if (this.decoder.decodeQueueSize > 0) {
+              this.resetDecoder();
+            }
+          }
+          feedStart = targetKf;
         } else if (clampedTarget > this.lastFedIndex) {
-          const targetKf = this.index.samples[clampedTarget].keyframe_index;
-          feedStart =
-            targetKf > this.lastFedIndex + 1 ? targetKf : this.lastFedIndex + 1;
+          if (
+            clampedTarget > this.lastFedIndex + this.decodeLookahead * 2 &&
+            targetKf > this.lastFedIndex + 1
+          ) {
+            this.clearFrameCache(true);
+            if (this.decoder.decodeQueueSize > 0) {
+              this.resetDecoder();
+            }
+            feedStart = targetKf;
+          } else {
+            feedStart =
+              targetKf > this.lastFedIndex + 1
+                ? targetKf
+                : this.lastFedIndex + 1;
+          }
         } else if (
           this.lastFedIndex < feedEnd &&
           this.decoder.decodeQueueSize < this.maxDecodeQueueSize
@@ -598,10 +759,7 @@ export class WebCodecsPreviewController {
             if (this.decoder.state !== "configured") {
               break;
             }
-            if (
-              sample.index > clampedTarget &&
-              this.decoder.decodeQueueSize >= this.maxDecodeQueueSize
-            ) {
+            if (this.decoder.decodeQueueSize >= this.maxDecodeQueueSize) {
               break;
             }
             if (sample.isKeyframe) {
@@ -637,6 +795,11 @@ export class WebCodecsPreviewController {
       }
     } finally {
       this.busy = false;
+      if (!this.playing && !this.disposed && this.queuedSeekUs !== null) {
+        const nextSeek = this.queuedSeekUs;
+        this.queuedSeekUs = null;
+        void this.seekToUs(nextSeek);
+      }
     }
   }
 
@@ -651,16 +814,20 @@ export class WebCodecsPreviewController {
 
     const cached = this.frameCache.get(targetIdx);
     if (cached) {
-      this.activeFrame = cached;
+      this.setActiveFrame(cached);
       this.renderCurrentFrame(isStatic);
       return;
+    }
+
+    if (isStatic) {
+      this.clearFrameCache(true);
     }
 
     const plan = computeDecodePlan(
       this.index.samples,
       this.lastDecodedIndex,
       targetIdx,
-      this.decoderNeedsKeyframe,
+      this.decoderNeedsKeyframe || targetIdx === this.lastDecodedIndex,
     );
     if (plan.kind === "hit") {
       this.renderCurrentFrame(isStatic);
@@ -681,6 +848,7 @@ export class WebCodecsPreviewController {
     }
 
     this.staticSeekActive = isStatic;
+    this.clearLastStaticSeekFrame();
     const targetSample = this.index.samples[targetIdx];
     this.pendingTargetPtsUs = targetSample.pts_us;
 
@@ -718,12 +886,21 @@ export class WebCodecsPreviewController {
         this.decoderNeedsKeyframe = true;
         this.lastFedIndex = -1;
       }
+      if (this.pendingResolve && this.lastStaticSeekFrame) {
+        const fallback = this.lastStaticSeekFrame;
+        this.lastStaticSeekFrame = null;
+        this.setActiveFrame(fallback);
+        const resolve = this.pendingResolve;
+        this.pendingResolve = null;
+        resolve(fallback);
+      }
       decoded = await Promise.race([
         framePromise,
         new Promise<null>((r) => {
           setTimeout(() => r(null), 1500);
         }),
       ]);
+      this.clearLastStaticSeekFrame();
     } else {
       decoded = await Promise.race([
         framePromise,
@@ -736,6 +913,7 @@ export class WebCodecsPreviewController {
     this.lastDecodedIndex = targetIdx;
     if (decoded) {
       this.cacheFrame(targetIdx, decoded);
+      this.setActiveFrame(decoded);
       this.renderCurrentFrame(isStatic);
     }
   }
@@ -827,8 +1005,9 @@ export class WebCodecsPreviewController {
       if (targetIdx >= 0) {
         const best = this.pickBestCachedFrame(targetIdx);
         if (best) {
-          this.activeFrame = best;
+          this.setActiveFrame(best);
         }
+        this.pruneFramesBefore(targetIdx);
         this.renderCurrentFrame(false);
         void this.pumpPlaybackDecode(targetIdx);
       }
@@ -849,6 +1028,16 @@ export class WebCodecsPreviewController {
     if (wasPlaying) {
       this.onPlayStateChange?.(false);
     }
+    const curIdx = findSampleIndexAtTime(
+      this.index.samples,
+      this.currentTimeUs,
+    );
+    if (curIdx >= 0) {
+      const best = this.pickBestCachedFrame(curIdx);
+      if (best) {
+        this.setActiveFrame(best);
+      }
+    }
     this.renderCurrentFrame(true);
   }
 
@@ -859,6 +1048,7 @@ export class WebCodecsPreviewController {
   dispose(): void {
     this.disposed = true;
     this.pause();
+    this.clearLastStaticSeekFrame();
     if (this.decoder) {
       try {
         this.decoder.close();
@@ -867,10 +1057,7 @@ export class WebCodecsPreviewController {
       }
       this.decoder = null;
     }
-    for (const frame of this.frameCache.values()) {
-      frame.close();
-    }
-    this.frameCache.clear();
+    this.clearFrameCache(false);
     this.sampleCache.clear();
     if (this.activeFrame) {
       try {
