@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { computeAudioTrackSchedule } from "./audioPlayback";
 import type { PreviewSampleMeta } from "./ipc";
 import {
+  WebCodecsPreviewController,
   checkWebCodecsSupport,
   computeDecodePlan,
   findSampleIndexAtTime,
@@ -320,5 +321,61 @@ describe("PreviewPlaybackPipeline (M3.2)", () => {
       }),
     ).toBe(false);
     expect(shouldCompensateBt709ExternalTransfer(null)).toBe(false);
+  });
+
+  it("emits onPlayStateChange on play/pause and rewinds from end of clip", async () => {
+    const rafCallbacks: Array<FrameRequestCallback> = [];
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCaf = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    };
+    globalThis.cancelAnimationFrame = () => {};
+
+    try {
+      const states: Array<boolean> = [];
+      const times: Array<number> = [];
+      const ctrl = new WebCodecsPreviewController(
+        {
+          recording_folder: "rec",
+          is_proxy: false,
+          proxy_status: { state: "idle" },
+          codec: "avc1.64002a",
+          description_b64: "",
+          width: 1920,
+          height: 1080,
+          duration_us: 1_000_000,
+          frame_rate_hint: 60,
+          samples_base_url: "http://127.0.0.1/samples",
+          sample_count: 0,
+          samples: [],
+          audio_tracks: [],
+        },
+        {
+          renderVideoFrame: () => {},
+        } as never,
+        { width: 1920, height: 1080 } as HTMLCanvasElement,
+        null,
+        (tUs) => times.push(tUs),
+        () => ({}),
+        () => [],
+        (playing) => states.push(playing),
+      );
+
+      await ctrl.seekToUs(1_000_000);
+      await ctrl.play();
+      expect(states).toEqual([true]);
+      expect(times.at(-1)).toBe(0);
+      expect(ctrl.isPlaying()).toBe(true);
+
+      ctrl.pause();
+      expect(states).toEqual([true, false]);
+      expect(ctrl.isPlaying()).toBe(false);
+      ctrl.dispose();
+    } finally {
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCaf;
+    }
   });
 });

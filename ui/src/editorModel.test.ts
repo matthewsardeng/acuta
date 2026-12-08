@@ -48,7 +48,7 @@ function createFakeTimers() {
   };
 }
 
-describe("EditorModel — CommandStack & Project Round-Trip (M3.1)", () => {
+describe("EditorModel - CommandStack & Project Round-Trip (M3.1)", () => {
   it("executes, undoes, and redoes edits across all ProjectFile sections immutably", () => {
     const initial = createSyntheticEditorWorkspace().project;
     const stack = new CommandStack();

@@ -48,7 +48,7 @@ function makeZoom(id: string, startUs: number, endUs: number): ZoomSegment {
   };
 }
 
-describe("TimelineModel — Non-Destructive Edits & Cut Skipping (M3.3)", () => {
+describe("TimelineModel - Non-Destructive Edits & Cut Skipping (M3.3)", () => {
   it("trims start/end, cuts interior ranges, restores cuts, and enforces minimum clip duration", () => {
     const base: Array<EditRange> = [{ src_in_us: 0, src_out_us: DUR }];
 
@@ -171,7 +171,7 @@ describe("TimelineModel — Non-Destructive Edits & Cut Skipping (M3.3)", () => 
   });
 });
 
-describe("TimelineModel — Snapping, Zoom Lane & Ruler (M3.3)", () => {
+describe("TimelineModel - Snapping, Zoom Lane & Ruler (M3.3)", () => {
   it("snaps to clicks, zoom segment edges, edit edges, and playhead within pixel threshold", () => {
     const edits: Array<EditRange> = [
       { src_in_us: 500_000, src_out_us: 5_000_000 },
@@ -259,7 +259,7 @@ describe("TimelineModel — Snapping, Zoom Lane & Ruler (M3.3)", () => {
   });
 });
 
-describe("TimelineModel — Full Keyboard-Only Edit Walkthrough (M3.3)", () => {
+describe("TimelineModel - Full Keyboard-Only Edit Walkthrough (M3.3)", () => {
   it("supports complete keyboard-only scrubbing, snap-jumping, trimming, cutting, and zoom editing", () => {
     const edits: Array<EditRange> = [{ src_in_us: 0, src_out_us: DUR }];
     const zooms = [

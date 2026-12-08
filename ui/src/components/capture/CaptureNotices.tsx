@@ -45,7 +45,7 @@ export function CaptureNotices(props: CaptureNoticesProps) {
               <span>
                 {guide().mic_device_count > 0
                   ? `Microphone ready (${guide().mic_device_count} detected).`
-                  : "No microphone detected — check Windows Microphone privacy."}{" "}
+                  : "No microphone detected - check Windows Microphone privacy."}{" "}
                 {guide().is_elevated
                   ? "Running as Administrator (elevated apps supported)."
                   : "Elevated apps require Run as Administrator for input capture."}{" "}
@@ -156,7 +156,7 @@ export function CaptureNotices(props: CaptureNoticesProps) {
                   {done().dropped_frames > 0
                     ? `, ${done().dropped_frames} dropped`
                     : ""}
-                  ){done().stop_reason ? ` — ${done().stop_reason}` : ""}
+                  ){done().stop_reason ? ` - ${done().stop_reason}` : ""}
                 </span>
                 <div class="notice-row__actions">
                   <button

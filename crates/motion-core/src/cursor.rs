@@ -252,7 +252,15 @@ pub fn bake_cursor_motion_into(
     );
 
     const DT: f32 = 0.001;
-    let cur_spring = AnalyticalSpringStep::new(cfg.cursor_stiffness, cfg.cursor_damping, DT);
+    // Zero-phase forward-backward spring smoothing: running the spring forward then
+    // backward with omega_fb = omega * sqrt(2) (stiffness * 2, damping * sqrt(2))
+    // preserves the smoothing feel and damping ratio while eliminating causal phase lag
+    // so the cursor never trails behind the recorded screen content.
+    let cur_spring = AnalyticalSpringStep::new(
+        cfg.cursor_stiffness * 2.0,
+        cfg.cursor_damping * std::f32::consts::SQRT_2,
+        DT,
+    );
     let cam_spring = AnalyticalSpringStep::critically_damped(cfg.camera_omega, DT);
     let dz_sq = cfg.dead_zone_px * cfg.dead_zone_px;
     let base_scale = cfg.cursor_scale.max(0.1);
@@ -269,17 +277,36 @@ pub fn bake_cursor_motion_into(
     let ripple_opacity = cfg.ripple_opacity.clamp(0.0, 1.0);
     let click_count = click_t_us.len().min(click_x.len()).min(click_y.len());
 
+    // Pass 1 (forward): raw -> out.cursor_x / out.cursor_y
     let mut cx = scratch_raw_x[0];
     let mut cy = scratch_raw_y[0];
     let mut vx = 0.0_f32;
     let mut vy = 0.0_f32;
+    for ms in 0..n {
+        (cx, vx) = cur_spring.advance(cx, vx, scratch_raw_x[ms]);
+        (cy, vy) = cur_spring.advance(cy, vy, scratch_raw_y[ms]);
+        out.cursor_x[ms] = cx;
+        out.cursor_y[ms] = cy;
+    }
 
-    let mut cam_x = cx;
-    let mut cam_y = cy;
+    // Pass 2 (backward): cancel causal phase lag symmetrically in place
+    cx = out.cursor_x[n - 1];
+    cy = out.cursor_y[n - 1];
+    vx = 0.0;
+    vy = 0.0;
+    for ms in (0..n).rev() {
+        (cx, vx) = cur_spring.advance(cx, vx, out.cursor_x[ms]);
+        (cy, vy) = cur_spring.advance(cy, vy, out.cursor_y[ms]);
+        out.cursor_x[ms] = cx;
+        out.cursor_y[ms] = cy;
+    }
+
+    let mut cam_x = out.cursor_x[0];
+    let mut cam_y = out.cursor_y[0];
     let mut cam_vx = 0.0_f32;
     let mut cam_vy = 0.0_f32;
-    let mut cam_tx = cx;
-    let mut cam_ty = cy;
+    let mut cam_tx = cam_x;
+    let mut cam_ty = cam_y;
     let mut zoom = 1.0_f32;
     let mut zoom_v = 0.0_f32;
 
@@ -317,8 +344,8 @@ pub fn bake_cursor_motion_into(
             idle_ms = idle_ms.saturating_add(1);
         }
 
-        (cx, vx) = cur_spring.advance(cx, vx, tx);
-        (cy, vy) = cur_spring.advance(cy, vy, ty);
+        let cur_x = out.cursor_x[ms];
+        let cur_y = out.cursor_y[ms];
 
         if !cfg.idle_hide_enabled || cfg.idle_after_ms == 0 {
             alpha = 1.0;
@@ -357,18 +384,16 @@ pub fn bake_cursor_motion_into(
             }
         }
 
-        let ddx = cx - cam_tx;
-        let ddy = cy - cam_ty;
+        let ddx = cur_x - cam_tx;
+        let ddy = cur_y - cam_ty;
         if ddx * ddx + ddy * ddy > dz_sq {
-            cam_tx = cx;
-            cam_ty = cy;
+            cam_tx = cur_x;
+            cam_ty = cur_y;
         }
         (cam_x, cam_vx) = cam_spring.advance(cam_x, cam_vx, cam_tx);
         (cam_y, cam_vy) = cam_spring.advance(cam_y, cam_vy, cam_ty);
         (zoom, zoom_v) = cam_spring.advance(zoom, zoom_v, cfg.target_zoom);
 
-        out.cursor_x[ms] = cx;
-        out.cursor_y[ms] = cy;
         out.cursor_alpha[ms] = alpha;
         out.cursor_scale[ms] = scale;
         out.cam_cx[ms] = cam_x;
@@ -569,5 +594,49 @@ pub fn generate_fuzz_case(seed: u32) -> FuzzMotionCase {
             ripple_duration_ms: 320,
             ripple_opacity: 0.45,
         },
+    }
+}
+
+#[cfg(test)]
+mod zero_phase_tests {
+    use super::*;
+
+    #[test]
+    fn zero_phase_cursor_smoothing_has_zero_midpoint_lag() {
+        let dur_ms = 2_000usize;
+        let move_t_us = [0u64, 1_000_000u64, 1_999_000u64];
+        let move_x = [100.0f32, 900.0f32, 900.0f32];
+        let move_y = [200.0f32, 200.0f32, 200.0f32];
+        let cfg = CursorBakeConfig::default();
+
+        let tracks = bake_cursor_motion(
+            &move_t_us,
+            &move_x,
+            &move_y,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            dur_ms,
+            cfg,
+        );
+
+        // At the step instant (t = 1000ms), a symmetric zero-phase filter crosses
+        // the midpoint (~500px) with near-zero lag instead of trailing ~80ms behind.
+        let at_step = tracks.cursor_x[1000];
+        assert!(
+            (at_step - 500.0).abs() < 25.0,
+            "expected near-zero phase lag at step (mid ~500), got {at_step}"
+        );
+        // Endpoints and plateaus settle cleanly with zero overshoot
+        assert!((tracks.cursor_x[100] - 100.0).abs() < 1.0);
+        assert!((tracks.cursor_x[1900] - 900.0).abs() < 1.0);
+        let max_x = tracks
+            .cursor_x
+            .iter()
+            .copied()
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(max_x <= 900.5, "unexpected overshoot: {max_x}");
     }
 }

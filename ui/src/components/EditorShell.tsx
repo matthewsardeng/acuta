@@ -471,7 +471,7 @@ export function EditorShell() {
           return;
         }
         setProxyNotice(
-          "Codec unsupported by WebCodecs — generating H.264 preview proxy in background…",
+          "Codec unsupported by WebCodecs - generating H.264 preview proxy in background…",
         );
         setPipelineBadge("Generating Proxy…");
         const status = await invokeCommand<{ state: string }>(
@@ -509,11 +509,11 @@ export function EditorShell() {
         canvas,
         audioEngine,
         (tUs) => setCurrentTimeUs(tUs),
-        () => {
+        (framePtsUs) => {
           const dims = sourceDims();
           const p = project();
           const tracks = bakedTracks();
-          const tUs = currentTimeUs();
+          const tUs = framePtsUs;
           const allowUpscale = Boolean(p?.zoom.auto.allow_upscaling);
           const upscaleMode = allowUpscale ? "fsr1_easu_rcas" : "catmull_rom";
           const frameCfg = p?.frame;
@@ -635,6 +635,7 @@ export function EditorShell() {
           };
         },
         () => project()?.edits ?? [],
+        (playing) => setIsPlaying(playing),
       );
       await ctrl.init(support.hardware ? "prefer-hardware" : "prefer-software");
       previewController = ctrl;
@@ -895,28 +896,28 @@ export function EditorShell() {
     if (previewController) {
       if (previewController.isPlaying()) {
         previewController.pause();
-        setIsPlaying(false);
       } else {
         void previewController.play();
-        setIsPlaying(true);
       }
       return;
     }
     if (videoRef && workspace()?.media_url) {
-      if (videoRef.paused) {
+      if (videoRef.paused || videoRef.ended) {
         const edits = project()?.edits ?? [];
         const dur = durationUs();
         const res = resolvePlaybackSourceTime(edits, currentTimeUs(), dur);
         const startUs =
           res.status === "end"
             ? getClipTrimBounds(edits, dur).trimInUs
-            : res.sourceUs;
-        if (Math.abs(startUs - currentTimeUs()) > 1000) {
+            : videoRef.ended || currentTimeUs() >= dur - 5000
+              ? 0
+              : res.sourceUs;
+        if (Math.abs(startUs - currentTimeUs()) > 1000 || videoRef.ended) {
           videoRef.currentTime = startUs / 1_000_000;
           setCurrentTimeUs(startUs);
         }
-        void videoRef.play();
         setIsPlaying(true);
+        void videoRef.play().catch(() => setIsPlaying(false));
       } else {
         videoRef.pause();
         setIsPlaying(false);
@@ -1422,7 +1423,7 @@ export function EditorShell() {
             <button
               type="button"
               class="bar-chip bar-chip--bg-export tabular-nums"
-              title="Background export running — click to view progress"
+              title="Background export running - click to view progress"
               onClick={() => setShowExportDialog(true)}
             >
               <ExportIcon size={20} active />

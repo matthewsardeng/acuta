@@ -1,17 +1,17 @@
-# Acuta
-
-Lightweight, high-FPS Windows screen recorder and non-destructive video editor with no-blur zoom.
+<p align="center">
+  <img src="./docs/media/acuta-banner.png" alt="Acuta: Lightweight, high-FPS Windows screen recorder and non-destructive video editor with no-blur zoom" width="100%" />
+</p>
 
 ## Demo
 
-[Watch the product demo video (1080p60 MP4)](./docs/media/acuta-demo.mp4)
+https://github.com/user-attachments/assets/264f8683-d405-4661-b253-e92524a7e710
 
 ## Highlights
 
-- **Native Windows capture** — Full display, window, and region capture with hardware encoding (NVENC, QSV, AMF, or CPU fallback) and dual-track system and microphone audio.
-- **No-blur zoom** — Deterministic auto-zoom and manual zoom segments with single-pass resampling and lossless zoom headroom guardrails.
-- **Non-destructive editor** — Trim, interior cuts, cursor smoothing, framing, and preview/export parity without modifying source recordings.
-- **Flexible export** — MP4, WebM, Web Loop, and GIF presets with optional microphone denoising.
+- **Native Windows capture**: Full display, window, and region capture with hardware encoding (NVENC, QSV, AMF, or CPU fallback) and dual-track system and microphone audio.
+- **No-blur zoom**: Deterministic auto-zoom and manual zoom segments with single-pass resampling and lossless zoom headroom guardrails.
+- **Non-destructive editor**: Trim, interior cuts, cursor smoothing, framing, and preview/export parity without modifying source recordings.
+- **Flexible export**: MP4, WebM, Web Loop, and GIF presets with optional microphone denoising.
 
 ## Download
 

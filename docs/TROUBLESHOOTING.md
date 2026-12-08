@@ -1,4 +1,4 @@
-# Acuta — Troubleshooting & OS Constraints
+# Acuta - Troubleshooting & OS Constraints
 
 This guide explains known Windows platform constraints (HDR, DRM, elevated apps, capture borders) and how to diagnose codec, audio, disk, and updater issues.
 
@@ -6,7 +6,7 @@ This guide explains known Windows platform constraints (HDR, DRM, elevated apps,
 
 ## 1. HDR Displays
 
-**Symptom:** The Capture Bar shows *"HDR display active — Windows DWM will tone-map capture to SDR (BT.709)"*, or captured colours look slightly brighter/flatter than on an HDR monitor.
+**Symptom:** The Capture Bar shows *"HDR display active - Windows DWM will tone-map capture to SDR (BT.709)"*, or captured colours look slightly brighter/flatter than on an HDR monitor.
 
 - **Why:** In v1.0, Acuta captures BGRA8 SDR frames and encodes them with explicit BT.709 limited-range VUI metadata. Windows Desktop Window Manager (DWM) automatically tone-maps HDR monitors down to SDR during capture. Native HDR10 capture and HDR export are planned for post-1.0.
 - **What to do:**
@@ -19,7 +19,7 @@ This guide explains known Windows platform constraints (HDR, DRM, elevated apps,
 
 **Symptom:** A browser tab playing streaming video (Netflix, Disney+, Prime Video, etc.) or a protected desktop application appears black in the recording, and Acuta shows *"Target window is display-protected / DRM-restricted and may appear black"* (or logs a `drm_protected` marker in `telemetry.bin`).
 
-- **Why:** Windows Graphics Capture (WGC) and DXGI Desktop Duplication enforce OS display-affinity and hardware DRM policies (`WDA_EXCLUDEFROMCAPTURE` / protected content surfaces). Acuta cannot—and will not—bypass DRM protection.
+- **Why:** Windows Graphics Capture (WGC) and DXGI Desktop Duplication enforce OS display-affinity and hardware DRM policies (`WDA_EXCLUDEFROMCAPTURE` / protected content surfaces). Acuta cannot-and will not-bypass DRM protection.
 - **Note on Acuta's own UI:** Acuta intentionally sets `WDA_EXCLUDEFROMCAPTURE` on the floating **Recording Pill** so the timer and Stop/Pause controls never appear in your captured video.
 - **What to do:**
   - Do not attempt to record DRM-protected streaming content.

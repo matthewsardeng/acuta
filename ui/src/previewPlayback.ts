@@ -212,6 +212,8 @@ export class WebCodecsPreviewController {
   private lastDecodedIndex = -1;
   private frameCache = new Map<number, VideoFrame>();
   private readonly maxCacheFrames = 4;
+  private sampleCache = new Map<number, BinaryBatchSample>();
+  private readonly maxCachedSamples = 512;
 
   private activeFrame: VideoFrame | null = null;
   private busy = false;
@@ -232,8 +234,11 @@ export class WebCodecsPreviewController {
     private readonly canvas: HTMLCanvasElement,
     private readonly audio: AudioPlaybackEngine | null,
     private readonly onTimeUpdate?: (timeUs: number) => void,
-    private readonly getCompositorParams?: () => CompositorFrameParams,
+    private readonly getCompositorParams?: (
+      framePtsUs: number,
+    ) => CompositorFrameParams,
     private readonly getEdits?: () => ReadonlyArray<EditRange>,
+    private readonly onPlayStateChange?: (playing: boolean) => void,
   ) {}
 
   async init(
@@ -319,7 +324,16 @@ export class WebCodecsPreviewController {
     if (!this.activeFrame || this.disposed) {
       return;
     }
-    const params = this.getCompositorParams?.() ?? {};
+    const framePtsUs = Math.max(
+      0,
+      Math.min(
+        this.index.duration_us,
+        Number.isFinite(this.activeFrame.timestamp)
+          ? this.activeFrame.timestamp
+          : this.currentTimeUs,
+      ),
+    );
+    const params = this.getCompositorParams?.(framePtsUs) ?? {};
     this.renderer.renderVideoFrame(
       this.activeFrame,
       Math.max(1, this.canvas.width),
@@ -388,8 +402,17 @@ export class WebCodecsPreviewController {
     const chunks: Array<BinaryBatchSample> = [];
     let cursor = plan.startIndex;
     while (cursor <= plan.endIndex) {
-      const count = Math.min(64, plan.endIndex - cursor + 1);
-      const url = `${this.index.samples_base_url}?start=${cursor}&count=${count}`;
+      const cachedSample = this.sampleCache.get(cursor);
+      if (cachedSample) {
+        chunks.push(cachedSample);
+        cursor += 1;
+        continue;
+      }
+      const fetchCount = Math.min(64, this.index.samples.length - cursor);
+      if (fetchCount <= 0) {
+        break;
+      }
+      const url = `${this.index.samples_base_url}?start=${cursor}&count=${fetchCount}`;
       const resp = await fetch(url);
       if (!resp.ok) {
         return;
@@ -398,8 +421,22 @@ export class WebCodecsPreviewController {
       if (batch.length === 0) {
         break;
       }
-      chunks.push(...batch);
-      cursor += batch.length;
+      for (const s of batch) {
+        this.sampleCache.set(s.index, s);
+      }
+      while (this.sampleCache.size > this.maxCachedSamples) {
+        const oldest = this.sampleCache.keys().next().value;
+        if (oldest === undefined) {
+          break;
+        }
+        this.sampleCache.delete(oldest);
+      }
+      for (const s of batch) {
+        if (s.index >= cursor && s.index <= plan.endIndex) {
+          chunks.push(s);
+        }
+      }
+      cursor = Math.min(plan.endIndex + 1, cursor + batch.length);
     }
     if (
       chunks.length === 0 ||
@@ -498,13 +535,20 @@ export class WebCodecsPreviewController {
         this.currentTimeUs = startRes.sourceUs;
         this.onTimeUpdate?.(this.currentTimeUs);
       }
+    } else if (this.currentTimeUs >= this.index.duration_us - 1000) {
+      this.currentTimeUs = 0;
+      this.onTimeUpdate?.(0);
     }
 
     this.playing = true;
+    this.onPlayStateChange?.(true);
     this.playStartTimeUs = this.currentTimeUs;
     this.playStartPerfMs = performance.now();
     if (this.audio?.hasTracks()) {
       await this.audio.playFrom(this.currentTimeUs);
+      if (!this.playing || this.disposed) {
+        return;
+      }
     }
 
     const tick = () => {
@@ -560,12 +604,16 @@ export class WebCodecsPreviewController {
   }
 
   pause(): void {
+    const wasPlaying = this.playing;
     this.playing = false;
     if (this.playRafId !== null) {
       cancelAnimationFrame(this.playRafId);
       this.playRafId = null;
     }
     this.audio?.pause();
+    if (wasPlaying) {
+      this.onPlayStateChange?.(false);
+    }
     this.renderCurrentFrame(true);
   }
 
@@ -588,6 +636,7 @@ export class WebCodecsPreviewController {
       frame.close();
     }
     this.frameCache.clear();
+    this.sampleCache.clear();
     if (this.activeFrame) {
       try {
         this.activeFrame.close();

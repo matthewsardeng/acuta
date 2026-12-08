@@ -1,6 +1,6 @@
-# Acuta — Keyboard Shortcuts Reference
+# Acuta - Keyboard Shortcuts Reference
 
-Every workflow in Acuta—from capture setup and region selection to timeline editing, zooming, and exporting—is fully operable from the keyboard.
+Every workflow in Acuta-from capture setup and region selection to timeline editing, zooming, and exporting-is fully operable from the keyboard.
 
 ---
 
@@ -46,7 +46,7 @@ All editor global shortcuts are automatically disabled while the Export Dialog i
 
 ---
 
-## Timeline — Playback & Navigation
+## Timeline - Playback & Navigation
 
 Timeline shortcuts automatically yield when focus is inside an `<input>`, `<select>`, `<textarea>`, contenteditable element, focused timeline handle/segment, or open modal. When focus is on a push button or link, `Space` activates that button instead of toggling playback.
 
@@ -67,7 +67,7 @@ Timeline shortcuts automatically yield when focus is inside an `<input>`, `<sele
 
 ---
 
-## Timeline — Trimming, Cutting & Zoom Segments
+## Timeline - Trimming, Cutting & Zoom Segments
 
 | Shortcut | Action |
 |---|---|

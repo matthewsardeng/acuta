@@ -7,6 +7,7 @@ import {
   formatElapsedMs,
   formatLatencyMs,
 } from "../recordingModel";
+import { handleBarPointerDownForDrag } from "../windowDrag";
 import { PauseIcon, StopIcon } from "./icons/Icons";
 
 export interface RecordingPillProps {
@@ -168,7 +169,29 @@ export function RecordingPill(props: RecordingPillProps) {
         class="capture-bar glass-surface"
         aria-label="Recording controls"
         data-tauri-drag-region
+        onPointerDown={(ev) => handleBarPointerDownForDrag(ev)}
       >
+        <span
+          class="bar-drag-grip"
+          data-tauri-drag-region
+          title="Drag to move recording controls"
+          aria-hidden="true"
+        >
+          <svg
+            width="10"
+            height="16"
+            viewBox="0 0 10 16"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <circle cx="3" cy="3.5" r="1.2" />
+            <circle cx="7" cy="3.5" r="1.2" />
+            <circle cx="3" cy="8" r="1.2" />
+            <circle cx="7" cy="8" r="1.2" />
+            <circle cx="3" cy="12.5" r="1.2" />
+            <circle cx="7" cy="12.5" r="1.2" />
+          </svg>
+        </span>
         <span
           class="pill-timer tabular-nums"
           role="timer"
@@ -196,7 +219,7 @@ export function RecordingPill(props: RecordingPillProps) {
         <output class="sr-only" aria-live="polite">
           {isPaused() ? "Recording paused" : "Recording active"}
           {(effectiveStatus().warnings?.length ?? 0) > 0
-            ? ` — ${effectiveStatus().warnings?.join(" ")}`
+            ? ` - ${effectiveStatus().warnings?.join(" ")}`
             : ""}
         </output>
 

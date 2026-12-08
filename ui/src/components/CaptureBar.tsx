@@ -2,6 +2,7 @@ import { Show, createEffect, onCleanup, onMount } from "solid-js";
 import type { JSX } from "solid-js";
 import { invokeCommand } from "../ipc";
 import { formatBytes, keyboardEventToHotkey } from "../recordingModel";
+import { handleBarPointerDownForDrag } from "../windowDrag";
 import { formatLosslessZoom } from "../zoom";
 import { RecordingPill } from "./RecordingPill";
 import { RegionOverlay } from "./RegionOverlay";
@@ -306,7 +307,29 @@ export function CaptureBar() {
             class="capture-bar glass-surface"
             aria-label="Capture bar"
             data-tauri-drag-region
+            onPointerDown={(ev) => handleBarPointerDownForDrag(ev)}
           >
+            <span
+              class="bar-drag-grip"
+              data-tauri-drag-region
+              title="Drag to move Acuta"
+              aria-hidden="true"
+            >
+              <svg
+                width="10"
+                height="16"
+                viewBox="0 0 10 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <circle cx="3" cy="3.5" r="1.2" />
+                <circle cx="7" cy="3.5" r="1.2" />
+                <circle cx="3" cy="8" r="1.2" />
+                <circle cx="7" cy="8" r="1.2" />
+                <circle cx="3" cy="12.5" r="1.2" />
+                <circle cx="7" cy="12.5" r="1.2" />
+              </svg>
+            </span>
             <fieldset
               class="capture-bar__group"
               aria-label="Capture source"
@@ -375,7 +398,11 @@ export function CaptureBar() {
               </button>
             </fieldset>
 
-            <span class="capture-bar__divider" aria-hidden="true" />
+            <span
+              class="capture-bar__divider"
+              data-tauri-drag-region
+              aria-hidden="true"
+            />
 
             <fieldset class="capture-bar__group" aria-label="Audio sources">
               <AudioSplitControl
@@ -389,7 +416,7 @@ export function CaptureBar() {
                 pickerLabel="Select microphone"
                 pickerTitle={
                   session.micAttention()
-                    ? "Microphone unavailable or disconnected — choose a device"
+                    ? "Microphone unavailable or disconnected - choose a device"
                     : "Choose microphone device"
                 }
                 icon={<MicIcon muted={!session.micEnabled()} />}
@@ -416,7 +443,7 @@ export function CaptureBar() {
                 pickerLabel="Select speaker"
                 pickerTitle={
                   session.systemAttention()
-                    ? "System audio unavailable or disconnected — choose a device"
+                    ? "System audio unavailable or disconnected - choose a device"
                     : "Choose system audio device"
                 }
                 icon={<SpeakerIcon muted={!session.systemEnabled()} />}
@@ -431,7 +458,11 @@ export function CaptureBar() {
               />
             </fieldset>
 
-            <span class="capture-bar__divider" aria-hidden="true" />
+            <span
+              class="capture-bar__divider"
+              data-tauri-drag-region
+              aria-hidden="true"
+            />
 
             <button
               ref={fpsBtnRef}
@@ -475,7 +506,11 @@ export function CaptureBar() {
               </span>
             </button>
 
-            <span class="capture-bar__divider" aria-hidden="true" />
+            <span
+              class="capture-bar__divider"
+              data-tauri-drag-region
+              aria-hidden="true"
+            />
 
             <fieldset class="capture-bar__group" aria-label="Window controls">
               <button
@@ -602,7 +637,7 @@ export function CaptureBar() {
             }
           />
 
-          <p class="shell__meta tabular-nums">
+          <p class="shell__meta tabular-nums" data-tauri-drag-region>
             {session.activeDimensions().width} &times;{" "}
             {session.activeDimensions().height} &middot;{" "}
             {formatLosslessZoom(

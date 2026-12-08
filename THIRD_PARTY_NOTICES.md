@@ -1,6 +1,6 @@
 # Third-Party Software Notices & GPL-3.0 Compliance
 
-Acuta is distributed under the **GNU General Public License, Version 3 (`GPL-3.0-only`)** — see [LICENSE](./LICENSE) and [SOURCE_OFFER.txt](./SOURCE_OFFER.txt).
+Acuta is distributed under the **GNU General Public License, Version 3 (`GPL-3.0-only`)**: see [LICENSE](./LICENSE) and [SOURCE_OFFER.txt](./SOURCE_OFFER.txt).
 
 This file documents the third-party binaries, direct and notable transitive libraries, algorithms, and GPL-3.0 compliance details for Acuta's Windows x64 distribution.
 
@@ -95,11 +95,11 @@ All 382 Windows x64 Rust crates, all UI runtime packages, and the bundled FFmpeg
 ### Bundled Compliance Artifacts
 Every Windows NSIS and WiX MSI installer packages the following verbatim compliance files under the application's `licenses/` directory (configured in `crates/app/tauri.conf.json`):
 
-1. `licenses/LICENSE-GPL-3.0.txt` — Verbatim GNU GPL v3.0 license text.
-2. `licenses/THIRD_PARTY_NOTICES.md` — This notices and compliance document.
-3. `licenses/SOURCE_OFFER.txt` — Written offer for Corresponding Source (GPL-3.0 §6(b) & §6(d), valid >= 3 years).
-4. `licenses/FFMPEG-LICENSE.txt` — Verbatim FFmpeg GPL-3.0 license text from the pinned release.
-5. `licenses/FFMPEG-README.txt` — Complete FFmpeg 8.0.1 build configuration and enabled library manifest.
+1. `licenses/LICENSE-GPL-3.0.txt` - Verbatim GNU GPL v3.0 license text.
+2. `licenses/THIRD_PARTY_NOTICES.md` - This notices and compliance document.
+3. `licenses/SOURCE_OFFER.txt` - Written offer for Corresponding Source (GPL-3.0 §6(b) & §6(d), valid >= 3 years).
+4. `licenses/FFMPEG-LICENSE.txt` - Verbatim FFmpeg GPL-3.0 license text from the pinned release.
+5. `licenses/FFMPEG-README.txt` - Complete FFmpeg 8.0.1 build configuration and enabled library manifest.
 
 ### Corresponding Source & Reproducibility (GPL-3.0 §6)
 To reproduce an equivalent Windows x64 binary distribution from Corresponding Source:

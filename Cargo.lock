@@ -307,7 +307,7 @@ dependencies = [
 
 [[package]]
 name = "capture-win"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "serde",
  "windows",
@@ -909,7 +909,7 @@ checksum = "4ef6b89e5b37196644d8796de5268852ff179b44e96276cf4290264843743bb7"
 
 [[package]]
 name = "encode"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "capture-win",
  "serde",
@@ -976,7 +976,7 @@ dependencies = [
 
 [[package]]
 name = "export"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "capture-win",
  "encode",
@@ -2387,7 +2387,7 @@ dependencies = [
 
 [[package]]
 name = "motion-core"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "muda"
@@ -3166,7 +3166,7 @@ dependencies = [
 
 [[package]]
 name = "recorder-app"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "capture-win",
  "encode",
@@ -3252,7 +3252,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "render"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "resvg",
 ]
@@ -4412,7 +4412,7 @@ dependencies = [
 
 [[package]]
 name = "telemetry-format"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "ciborium",
  "serde",
@@ -4421,7 +4421,7 @@ dependencies = [
 
 [[package]]
 name = "telemetry-win"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "ciborium",
  "png",

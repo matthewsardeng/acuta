@@ -1,4 +1,4 @@
-# Acuta — User Guide
+# Acuta - User Guide
 
 This guide covers installing, recording, editing, and exporting with **Acuta** on Windows. For exact keybindings, see [Keyboard Shortcuts](./KEYBOARD_SHORTCUTS.md). For OS constraints and codec diagnostics, see [Troubleshooting](./TROUBLESHOOTING.md).
 
@@ -53,7 +53,7 @@ The Capture Bar lets you configure every capture parameter before pressing **Rec
    - Both tracks are anchored to the same QPC clock as video frames and remain independently mixable in the editor.
 3. **FPS Chip:** Defaults to your monitor's exact native refresh rate (e.g., `144 Hz`, `165 Hz`). If the startup hardware encoder probe determines your selection exceeds sustainable GPU throughput, the chip displays a warning dot and offers a one-click **Cap to N Hz** suggestion.
 4. **Countdown Timer:** Cycles between `0s`, `3s`, and `5s` pre-record countdowns.
-5. **Global Hotkey Chip:** Defaults to `Ctrl+Shift+R`. Click the chip and press a new chord (requires at least one modifier—`Ctrl`, `Alt`, `Shift`, or `Win`—plus `A–Z`, `0–9`, `F1–F12`, or `Space`) to rebind globally.
+5. **Global Hotkey Chip:** Defaults to `Ctrl+Shift+R`. Click the chip and press a new chord (requires at least one modifier-`Ctrl`, `Alt`, `Shift`, or `Win`-plus `A–Z`, `0–9`, `F1–F12`, or `Space`) to rebind globally.
 6. **Status Readout:** Below the bar, Acuta displays the active capture dimensions, lossless zoom headroom at 1080p (`Sharp up to N.Nx at 1080p`), free disk space, and any pre-flight notices (HDR SDR tone-mapping, elevated/DRM windows, low disk space, or encoder throughput).
 
 ### Active Recording Pill & Diagnostics
@@ -169,5 +169,5 @@ Press `Ctrl+E` or click **Export** in the editor toolbar to open the **Export Di
 ## 6. Privacy & Local-Only Design
 
 - **No Keystroke Logging:** Plain typed characters are never recorded or written to disk.
-- **Minimal Focus Metadata:** UI Automation captures only element bounding rectangles and control type enums—never element names, labels, window text, or clipboard contents.
+- **Minimal Focus Metadata:** UI Automation captures only element bounding rectangles and control type enums-never element names, labels, window text, or clipboard contents.
 - **No Cloud or Telemetry:** Acuta makes zero analytics or telemetry network calls. The only optional network request is an explicit update check triggered by the user.

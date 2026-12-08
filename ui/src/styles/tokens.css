@@ -91,6 +91,16 @@ body,
   color: var(--text-primary);
   background: var(--surface-fallback);
   -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+input,
+textarea,
+[contenteditable="true"],
+.selectable-text {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 html[data-vibrancy="mica"],

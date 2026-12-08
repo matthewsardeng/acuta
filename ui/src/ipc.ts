@@ -694,7 +694,7 @@ export const PREVIEW_FALLBACK_SOURCES: CaptureSourcesSnapshot = {
   windows: [
     {
       hwnd: 1001,
-      title: "Acuta — Visual Studio Code",
+      title: "Acuta - Visual Studio Code",
       process_name: "Code.exe",
       pid: 4000,
       bounds_px: { x: 120, y: 80, width: 1920, height: 1080 },

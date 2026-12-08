@@ -18,12 +18,12 @@ pub const RECORDING_PILL_LABEL: &str = "recording-pill";
 pub const DEBUG_VIEWER_LABEL: &str = "debug-viewer";
 pub const EDITOR_WINDOW_LABEL: &str = "editor";
 
-pub const CAPTURE_WINDOW_WIDTH: f64 = 820.0;
+pub const CAPTURE_WINDOW_WIDTH: f64 = 852.0;
 pub const CAPTURE_WINDOW_MIN_HEIGHT: f64 = 84.0;
 pub const CAPTURE_WINDOW_DEFAULT_HEIGHT: f64 = 104.0;
 pub const CAPTURE_WINDOW_MAX_HEIGHT: f64 = 520.0;
 
-const PILL_WIDTH_COLLAPSED: f64 = 448.0;
+const PILL_WIDTH_COLLAPSED: f64 = 476.0;
 const PILL_HEIGHT_COLLAPSED: f64 = 64.0;
 const PILL_WIDTH_DEBUG: f64 = 500.0;
 const PILL_HEIGHT_DEBUG: f64 = 104.0;

@@ -1,4 +1,4 @@
-# Acuta — Master Roadmap
+# Acuta - Master Roadmap
 
 This roadmap is the execution blueprint for building **Acuta** from an empty repository to v1.0 and beyond. All technical specifications, schemas, and risk details live in [ARCHITECTURE.md](./ARCHITECTURE.md).
 
@@ -40,9 +40,9 @@ flowchart LR
 
 ---
 
-## Phase 0 — Foundations & De-risking (Estimate: 2–3 weeks)
+## Phase 0 - Foundations & De-risking (Estimate: 2–3 weeks)
 
-### M0.1 — Repository, Workspace & Tooling
+### M0.1 - Repository, Workspace & Tooling
 - [x] Initialize git repository and add GPL-3.0 `LICENSE`
 - [x] Scaffold Cargo workspace crates (`capture-win`, `encode`, `telemetry-win`, `telemetry-format`, `motion-core`, `render`, `export`, `app`)
 - [x] Scaffold Tauri 2 shell + `ui/` (SolidJS + TypeScript + Vite)
@@ -54,7 +54,7 @@ flowchart LR
 - **Risks Addressed:** Infrastructure baseline.
 - **Verification:** CI workflow run on PR.
 
-### M0.2 — Design System Foundation
+### M0.2 - Design System Foundation
 - [x] Define dark liquid glass CSS tokens (neutral grey ramp, single record/active accent, 4/8 px spacing, `Segoe UI Variable`)
 - [x] Wire Windows 11 Mica/Acrylic via Tauri `window-vibrancy`
 - [x] Build first 8 micro-animated inline SVG icons (`record`, `stop`, `pause`, `display`, `window`, `region`, `mic`, `speaker`) respecting `prefers-reduced-motion`
@@ -64,7 +64,7 @@ flowchart LR
 - **Risks Addressed:** Visual quality baseline.
 - **Verification:** Visual inspection + contrast audit.
 
-### M0.3 — Technical De-risking Spikes (S1–S7) & Go/No-Go
+### M0.3 - Technical De-risking Spikes (S1–S7) & Go/No-Go
 - [x] **S1 (HW Zero-Copy Capture -> Encode):** WGC/DXGI D3D11 frame -> VideoProcessor -> HW HEVC at 1440p@144; pass: CPU < 5% target ([Risk 8](./ARCHITECTURE.md#risk-8-hardware-encoder-throughput-at-high-resolution-x-high-fps))
 - [x] **S2 (High-Hz WGC Delivery):** Measure actual WGC delivered FPS at 144/240 Hz vs. DXGI Desktop Duplication ([Risk 7](./ARCHITECTURE.md#risk-7-wgc-delivered-frame-rate-at-144240-hz))
 - [x] **S3 (WebCodecs Decode Matrix):** Probe HEVC Main, HEVC 4:4:4, AV1, H.264 High in WebView2 ([Risk 6](./ARCHITECTURE.md#risk-6-hevc-and-444-decode-support-varies-in-webview2))
@@ -80,9 +80,9 @@ flowchart LR
 
 ---
 
-## Phase 1 — Capture Engine (Estimate: 4–5 weeks)
+## Phase 1 - Capture Engine (Estimate: 4–5 weeks)
 
-### M1.1 — Display & Window Enumeration
+### M1.1 - Display & Window Enumeration
 - [x] Implement Per-Monitor DPI Aware v2 manifest and coordinate helpers
 - [x] Query exact rational refresh rate (`QueryDisplayConfig`) and supported Hz list (`EnumDisplaySettingsEx` + DXGI cross-check)
 - [x] Enumerate capturable top-level windows with thumbnails/titles/bounds
@@ -90,7 +90,7 @@ flowchart LR
 - **Acceptance Criteria:** Reports exact fractional Hz (e.g., 143.98 Hz) and full supported Hz list on multi-monitor mixed-DPI setups.
 - **Verification:** Unit tests + manual multi-monitor check.
 
-### M1.2 — Capture Backends (`CaptureSource` Trait)
+### M1.2 - Capture Backends (`CaptureSource` Trait)
 - [x] Define `CaptureSource` trait for future macOS portability
 - [x] Implement WGC backend (Win11 borderless `IsBorderRequired = false`, `IsCursorCaptureEnabled = false`)
 - [x] Implement DXGI Desktop Duplication backend for Win10 full-display capture
@@ -100,7 +100,7 @@ flowchart LR
 - **Risks Addressed:** Risk 7.
 - **Verification:** Integration test inspecting captured texture dimensions and timestamps.
 
-### M1.3 — Hardware Encoding Pipeline (`VideoEncoder` Trait)
+### M1.3 - Hardware Encoding Pipeline (`VideoEncoder` Trait)
 - [x] Define `VideoEncoder` trait and integrate FFmpeg GPL DLLs
 - [x] Implement D3D11 VideoProcessor BGRA -> NV12 / YUV444 with explicit BT.709 limited VUI tags
 - [x] Implement startup capability probe + cached throughput profile and fallback chain (HEVC HW -> AV1 HW -> H.264 HW -> `x264`)
@@ -110,7 +110,7 @@ flowchart LR
 - **Risks Addressed:** Risks 3, 6, 8.
 - **Verification:** `ffprobe` automated metadata inspection + throughput test.
 
-### M1.4 — Audio Capture
+### M1.4 - Audio Capture
 - [x] Implement WASAPI loopback (system) and WASAPI shared-mode (mic) capture on dedicated threads
 - [x] Anchor audio timestamps to shared QPC clock via `pu64QPCPosition`
 - [x] Write separate Opus tracks and record track metadata in `recording.json`
@@ -119,7 +119,7 @@ flowchart LR
 - **Risks Addressed:** Risk 11.
 - **Verification:** Clapper/beep A/V sync test at start and end of 10-minute clip.
 
-### M1.5 — Recording UX Flow
+### M1.5 - Recording UX Flow
 - [x] Implement system tray icon and configurable global hotkey
 - [x] Build floating capture bar (display/window/region, mic/system toggles, native-Hz FPS chip with probe warnings, record button, optional countdown)
 - [x] Build full-screen dim region selection overlay with live pixel dimensions
@@ -130,7 +130,7 @@ flowchart LR
 - **Risks Addressed:** Risks 9, 10.
 - **Verification:** Manual UX walkthrough + frame check confirming pill exclusion.
 
-### M1.6 — Crash Recovery & Diagnostics
+### M1.6 - Crash Recovery & Diagnostics
 - [x] Verify fMP4 fragment flushing so force-killed recordings remain playable
 - [x] Record dropped-frame counts and encoder telemetry in `recording.json`
 - [x] Add toggleable debug stats overlay (delivered FPS, encode latency, drops)
@@ -143,9 +143,9 @@ flowchart LR
 
 ---
 
-## Phase 2 — Telemetry (Estimate: 2–3 weeks)
+## Phase 2 - Telemetry (Estimate: 2–3 weeks)
 
-### M2.1 — `telemetry-format` Crate
+### M2.1 - `telemetry-format` Crate
 - [x] Implement `"CTLM"` binary log writer and streaming reader with 12-byte record headers and CBOR payload framing
 - [x] Implement `recording.json` and `project.json` structs with `schema_version` and forward-compatible unknown-record skipping
 - [x] Add round-trip unit tests and fuzz tests for truncated/corrupt logs
@@ -153,7 +153,7 @@ flowchart LR
 - **Acceptance Criteria:** Fuzzing passes with zero panics; truncated logs recover cleanly up to the last complete record/`Heartbeat`.
 - **Verification:** `cargo test` + fuzz target run.
 
-### M2.2 — Hook Thread, SPSC Ring & Watchdog
+### M2.2 - Hook Thread, SPSC Ring & Watchdog
 - [x] Define `InputRecorder` trait in `telemetry-win`
 - [x] Implement `THREAD_PRIORITY_TIME_CRITICAL` hook thread (`WH_MOUSE_LL`), lock-free SPSC ring, and writer thread emitting 1 Hz `Heartbeat`
 - [x] Implement 10 Hz `GetCursorPos` watchdog with auto-reinstall + `hook_gap` `Marker`, plus Raw Input (`RIDEV_INPUTSINK`) button backup
@@ -162,7 +162,7 @@ flowchart LR
 - **Risks Addressed:** Risk 4.
 - **Verification:** Stress test harness + timing histogram.
 
-### M2.3 — Cursor Shape Capture & Vector Set
+### M2.3 - Cursor Shape Capture & Vector Set
 - [x] Poll `GetCursorInfo` on change, extract bitmap/hotspot, SHA-256 deduplicate into `cursors/<hash>.png`, and emit `CursorShapeDef` + `CursorShape`
 - [x] Map standard Windows cursor IDs to `system_kind` enums
 - [x] Create bundled vector SVG cursor set (`arrow`, `ibeam`, `hand`, `wait`, `resize_ns/ew/nesw/nwse`, `crosshair`, `not_allowed`, `move`) in `assets/cursors/`
@@ -170,7 +170,7 @@ flowchart LR
 - **Acceptance Criteria:** Cursor transitions (arrow -> I-beam -> hand) record accurately with no duplicate PNG files on disk.
 - **Verification:** Integration test clicking across text fields, links, and resize borders.
 
-### M2.4 — Window Bounds, Focus & Caret Telemetry
+### M2.4 - Window Bounds, Focus & Caret Telemetry
 - [x] Track foreground window bounds/state via WinEvent hooks (`WindowBounds`)
 - [x] Implement isolated UIA thread with `CacheRequest` (rect + control type only), 100–200 ms `IUIAutomation2` timeouts, 10 Hz throttle, bounded drop-oldest queue, and per-process circuit breaker (`FocusRect`)
 - [x] Add WinEvent + MSAA fallback and `GetGUIThreadInfo` caret polling (`CaretRect`)
@@ -179,7 +179,7 @@ flowchart LR
 - **Risks Addressed:** Risk 5.
 - **Verification:** Telemetry dump inspection (privacy audit) + frame-time variance comparison.
 
-### M2.5 — Telemetry Debug Viewer
+### M2.5 - Telemetry Debug Viewer
 - [x] Build lightweight debug overlay mode that draws raw telemetry cursor, click markers, and focus/window rects over the recorded video
 - **Deliverables:** Alignment verification tool.
 - **Acceptance Criteria:** Visual alignment within ±1 frame across a 10-minute recording, including moving captured windows.
@@ -189,16 +189,16 @@ flowchart LR
 
 ---
 
-## Phase 3 — Editor & Motion Engine (Estimate: 6–8 weeks)
+## Phase 3 - Editor & Motion Engine (Estimate: 6–8 weeks)
 
-### M3.1 — Editor Shell & Project Model
+### M3.1 - Editor Shell & Project Model
 - [x] Build editor window shell (preview top, single-row timeline bottom, contextual inspector right)
 - [x] Implement `project.json` load/save, debounced autosave, and undo/redo command stack
 - **Deliverables:** Persistent non-destructive project workspace.
 - **Acceptance Criteria:** All edits undo/redo cleanly and survive app restart without modifying the recording folder.
 - **Verification:** Unit tests for command stack + project round-trip.
 
-### M3.2 — Preview Playback Pipeline
+### M3.2 - Preview Playback Pipeline
 - [x] Implement Rust fMP4 demuxer serving samples to WebView2
 - [x] Wire WebCodecs `VideoDecoder` -> Pass 0 `prelude_web.wgsl` -> shared WGSL compositor -> WebGPU canvas
 - [x] Implement frame-accurate seek/scrub and Web Audio synchronized multi-track playback
@@ -208,14 +208,14 @@ flowchart LR
 - **Risks Addressed:** Risks 3, 6.
 - **Verification:** Playback benchmark + forced-unsupported-codec proxy test.
 
-### M3.3 — Minimal Single-Row Timeline
+### M3.3 - Minimal Single-Row Timeline
 - [x] Build timeline canvas/SolidJS view with playhead, trim handles, cut/delete ranges (`edits[]`), and zoom segment lane
 - [x] Add snapping (clicks, segment edges, playhead) and full keyboard navigation
 - **Deliverables:** Responsive single-row timeline.
 - **Acceptance Criteria:** Zero dropped UI frames during scrub; cuts skip deleted ranges without shifting zoom segment source timestamps.
 - **Verification:** UI component tests + manual keyboard-only edit walkthrough.
 
-### M3.4 — `motion-core` Cursor Smoothing & Baking
+### M3.4 - `motion-core` Cursor Smoothing & Baking
 - [x] Implement critically-damped spring cursor smoothing, idle hide/fade, cursor scaling, click ripple state, and `hook_gap` interpolation
 - [x] Pre-bake 1 kHz typed-array tracks in a Web Worker (WASM) and natively in Rust
 - [x] Add property tests verifying bit-identical output between native and WASM builds
@@ -223,7 +223,7 @@ flowchart LR
 - **Acceptance Criteria:** 1 minute of footage rebakes in < 16 ms target; native == WASM bit-for-bit across fuzz seeds.
 - **Verification:** `cargo test` + WASM parity test in Vitest.
 
-### M3.5 — Auto-Zoom & Camera Engine
+### M3.5 - Auto-Zoom & Camera Engine
 - [x] Implement deterministic auto-zoom segment generator driven by clicks, `FocusRect`, and `CaretRect`
 - [x] Implement segment ownership (`origin: auto | manual`, `edited: bool`) so regenerating replaces only untouched `auto` segments
 - [x] Implement in-segment camera follow (dead-zone + spring), easing curves, hold duration, and zoom-in/out speed
@@ -231,7 +231,7 @@ flowchart LR
 - **Acceptance Criteria:** Modifying global auto-zoom settings preserves user-edited/manual segments and updates untouched auto segments deterministically.
 - **Verification:** Golden telemetry fixture tests.
 
-### M3.6 — Zoom Fidelity in Shared Compositor
+### M3.6 - Zoom Fidelity in Shared Compositor
 - [x] Implement single composed source-to-output matrix and regime-based WGSL resampling (`s > 1` mip + Catmull-Rom, `s == 1` static pixel-snapped point sample, static hold grid-snap, `s < 1` opt-in FSR 1 EASU + RCAS)
 - [x] Compute `Z_max = capture_px / output_px`; show `"Sharp up to N.Nx"` in zoom inspector
 - [x] Clamp auto-zoom default to `Z_max` unless `"Allow upscaling"` is enabled; show timeline markers on segments exceeding `Z_max`
@@ -239,14 +239,14 @@ flowchart LR
 - **Acceptance Criteria:** Preview render-path test ([ARCHITECTURE.md §7](./ARCHITECTURE.md#zoom-fidelity-acceptance-tests)) achieves target PSNR >= 45 dB and bit-exact 1:1 static pixels at `s == 1`.
 - **Verification:** Automated test-pattern capture + readback PSNR check.
 
-### M3.7 — Framing & Vector Cursor Atlas
+### M3.7 - Framing & Vector Cursor Atlas
 - [x] Implement analytic solid/gradient and mipmapped image backgrounds, padding, rounded-corner SDF mask, and analytic rounded-box shadow
 - [x] Integrate `resvg` (native + WASM) to rasterize vector cursors into size-bucketed (`sqrt(2)`) atlases; support switching to captured bitmaps
 - **Deliverables:** Complete framing and crisp cursor rendering.
 - **Acceptance Criteria:** Vector cursor edges remain crisp at 3x zoom; native and WASM `resvg` atlases match.
 - **Verification:** Visual and pixel-diff test at 1x, 2x, and 3x zoom.
 
-### M3.8 — Contextual Inspector & Editor Icons
+### M3.8 - Contextual Inspector & Editor Icons
 - [x] Build contextual inspector panels (Clip, Zoom Segment, Cursor, Frame, Audio) showing only selected item controls
 - [x] Add remaining micro-animated inline SVG icons (`cut`, `trim`, `zoom-in`, `zoom-out`, `magnet`, `undo`, `redo`, `play`, `export`) with `prefers-reduced-motion` support
 - **Deliverables:** Complete editor UI.
@@ -257,9 +257,9 @@ flowchart LR
 
 ---
 
-## Phase 4 — Export (Estimate: 3–4 weeks)
+## Phase 4 - Export (Estimate: 3–4 weeks)
 
-### M4.1 — Native `export` Crate & Pipelined Render Loop
+### M4.1 - Native `export` Crate & Pipelined Render Loop
 - [x] Implement FFmpeg `d3d11va` decode -> native Pass 0 (`prelude_native.wgsl`) -> shared `wgpu` compositor -> readback -> FFmpeg encode
 - [x] Implement 3-deep pipelined ring overlapping decode, upload, render, readback, and encode
 - [x] Render CFR output holding last source frame while evaluating `motion-core` every output frame across `edits[]`
@@ -268,7 +268,7 @@ flowchart LR
 - **Risks Addressed:** Risk 2.
 - **Verification:** Integration export test + frame count/timestamp verification via `ffprobe`.
 
-### M4.2 — Export Presets & GIF Engine
+### M4.2 - Export Presets & GIF Engine
 - [x] Implement MP4 presets: Web (H.264 High 4:2:0), High (HEVC/AV1), Archive/Pristine (`x264` High 4:4:4 / HEVC 4:4:4 slow) with quality-based RC + lookahead/multipass
 - [x] Implement WebM presets (VP9/AV1) and "Web Loop" muted looping preset
 - [x] Implement GIF export via `gifski` (50 / 33 / 25 fps only, timestamp-based frame accumulation, default max width 1280)
@@ -278,7 +278,7 @@ flowchart LR
 - **Risks Addressed:** Risk 1.
 - **Verification:** Automated container/stream verification per preset.
 
-### M4.3 — Audio Mixdown & RNNoise
+### M4.3 - Audio Mixdown & RNNoise
 - [x] Mix system and mic tracks with per-track volume, mute, edit-list cuts, and QPC drift-compensated resampling
 - [x] Integrate optional RNNoise denoising on the microphone track during export
 - **Deliverables:** Clean multi-track audio export.
@@ -286,13 +286,13 @@ flowchart LR
 - **Risks Addressed:** Risk 11.
 - **Verification:** Waveform/SNR check on noisy mic fixture.
 
-### M4.4 — Export Dialog & Background Execution
+### M4.4 - Export Dialog & Background Execution
 - [x] Build export dialog with preset picker, resolution/`Z_max` indicator, estimated file size, progress bar, ETA, cancel, background export, and "Open Folder" action
 - **Deliverables:** Polished export UX.
 - **Acceptance Criteria:** Cancelling an export stops cleanly and removes partial output files.
 - **Verification:** Manual cancel and background-export test.
 
-### M4.5 — Preview/Export Parity & Zoom Fidelity Suite
+### M4.5 - Preview/Export Parity & Zoom Fidelity Suite
 - [x] Run golden-frame parity test comparing preview canvas readback vs. decoded export frames (target max `Delta E 2000 < 1.0`)
 - [x] Run full Zoom Fidelity suite ([ARCHITECTURE.md §7](./ARCHITECTURE.md#zoom-fidelity-acceptance-tests)): (a) pre-encode PSNR >= 45 dB, (b) post-encode SSIM >= 0.98 / VMAF >= 95 via `libvmaf`, (c) animated zoom shimmer check
 - **Deliverables:** Automated parity and fidelity test suite.
@@ -304,9 +304,9 @@ flowchart LR
 
 ---
 
-## Phase 5 — Hardening & 1.0 Release (Estimate: 3–4 weeks)
+## Phase 5 - Hardening & 1.0 Release (Estimate: 3–4 weeks)
 
-### M5.1 — Performance Optimization Pass
+### M5.1 - Performance Optimization Pass
 - [x] Profile against all budgets in [ARCHITECTURE.md §10](./ARCHITECTURE.md#10-performance-budgets)
 - [x] Enable zero-copy D3D11 <-> D3D12 shared-handle export path (from Spike S6) if proven stable, keeping CPU-hop as fallback
 - **Deliverables:** Tuned release build meeting performance targets.
@@ -314,7 +314,7 @@ flowchart LR
 - **Risks Addressed:** Risk 2, Risk 8.
 - **Verification:** Release-mode profiling suite.
 
-### M5.2 — Reliability & Compatibility Matrix
+### M5.2 - Reliability & Compatibility Matrix
 - [x] Execute 60-minute continuous recording soak test (memory leak, CPU, A/V drift < 1 frame)
 - [x] Execute manual matrix checklist: Win10 2004+ vs. Win11, multi-monitor mixed-DPI, NVIDIA / AMD / Intel GPUs
 - **Deliverables:** Signed-off compatibility report.
@@ -322,14 +322,14 @@ flowchart LR
 - **Risks Addressed:** Risks 6, 7, 11.
 - **Verification:** Completed manual matrix checklist.
 
-### M5.3 — Accessibility & Interface Design Audit
+### M5.3 - Accessibility & Interface Design Audit
 - [x] Audit full keyboard-only workflow (record -> edit -> trim/cut -> zoom -> export)
 - [x] Verify focus rings, WCAG AA contrast, `prefers-reduced-motion`, and visual restraint standards
 - **Deliverables:** Accessibility & UI sign-off.
 - **Acceptance Criteria:** Zero critical/major UX or accessibility defects.
 - **Verification:** Manual audit checklist.
 
-### M5.4 — Packaging, Signing & Licensing Compliance
+### M5.4 - Packaging, Signing & Licensing Compliance
 - [x] Configure Tauri NSIS/MSI Windows installer and Tauri auto-updater
 - [x] Bundle GPL FFmpeg DLLs with required GPL-3.0 license text, source-offer notice, and `THIRD_PARTY_NOTICES.md`
 - [x] Configure code signing and first-run guidance (microphone/elevated-app permissions)
@@ -337,7 +337,7 @@ flowchart LR
 - **Acceptance Criteria:** Clean install, launch, record, export, and uninstall on a fresh Windows VM.
 - **Verification:** Fresh VM install test.
 
-### M5.5 — Documentation
+### M5.5 - Documentation
 - [x] Write user guide, keyboard shortcuts reference, and troubleshooting (HDR, DRM, elevated apps, codec support)
 - [x] Finalize `THIRD_PARTY_NOTICES.md` and GPL-3.0 compliance notes
 - **Deliverables:** End-user and compliance documentation.
@@ -345,7 +345,7 @@ flowchart LR
 - **Risks Addressed:** Risk 10.
 - **Verification:** Documentation review against feature set and bundled binaries.
 
-### M5.6 — Release 1.0
+### M5.6 - Release 1.0
 - [x] Run security & secret-leak preflight (`gitleaks`, dependency audit `cargo audit` / `npm audit`)
 - [x] Write `CHANGELOG.md`, verify clean working tree, and tag `v1.0.0`
 - **Deliverables:** Public v1.0.0 release.
@@ -354,7 +354,7 @@ flowchart LR
 
 ---
 
-## Phase 6 — Post-1.0 Backlog (Unordered)
+## Phase 6 - Post-1.0 Backlog (Unordered)
 
 - [ ] Monochrome light theme (CSS token swap)
 - [ ] macOS backend (`ScreenCaptureKit` + `CGEventTap` behind existing `CaptureSource` / `InputRecorder` traits)

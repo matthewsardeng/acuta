@@ -597,7 +597,7 @@ export function TelemetryDebugViewer() {
                       cursor cap:{" "}
                       {snap().cursorCapture
                         ? `(${Math.round(snap().cursorCapture?.x ?? 0)}, ${Math.round(snap().cursorCapture?.y ?? 0)})`
-                        : "—"}
+                        : "-"}
                     </span>
                     <span class="debug-stats__sep" aria-hidden="true">
                       &middot;
@@ -620,7 +620,7 @@ export function TelemetryDebugViewer() {
                       sample Δ:{" "}
                       {snap().cursorLagUs !== null
                         ? `${((snap().cursorLagUs ?? 0) / 1000).toFixed(1)} ms (${(snap().cursorLagFrames ?? 0).toFixed(2)} f)`
-                        : "—"}
+                        : "-"}
                     </span>
                     <span class="debug-stats__sep" aria-hidden="true">
                       &middot;

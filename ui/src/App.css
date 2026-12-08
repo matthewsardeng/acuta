@@ -34,8 +34,31 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: var(--space-1);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-1);
   border-radius: var(--radius-pill);
+}
+
+.bar-drag-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 34px;
+  padding-left: 4px;
+  color: var(--text-muted);
+  cursor: grab;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill) 0 0 var(--radius-pill);
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.bar-drag-grip:hover {
+  color: var(--text-secondary);
+}
+
+.bar-drag-grip:active {
+  cursor: grabbing;
+  color: var(--text-primary);
 }
 
 .capture-bar__group {

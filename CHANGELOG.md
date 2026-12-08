@@ -4,6 +4,17 @@ All notable changes to **Acuta** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-08
+
+Bug-fix and polish release improving Windows installer/binary icon embedding, Capture Bar window dragging, and Editor preview responsiveness.
+
+### Fixed & Improved
+- **Windows Installer & Executable Icons:** Regenerated `crates/app/icons/icon.ico` with Win32/NSIS-compliant uncompressed 32-bit BGRA DIB entries (`16x16` through `64x64`) plus `256x256` PNG, added obsidian NSIS header/sidebar bitmaps, configured explicit `nsis.installerIcon`, and wired `window_icon_path` + `rerun-if-changed` in `crates/app/build.rs`.
+- **Non-Selectable UI Chrome & Effortless Window Dragging:** Disabled accidental text selection app-wide (preserving text selection in inputs/textareas), added a 6-dot drag grip handle to the Capture Bar and Recording Pill, made the resolution/disk info pill and dividers draggable, and added a `>6px` click-drag threshold across bar controls so the floating bar can be dragged from anywhere without triggering accidental clicks.
+- **Editor Play/Pause Sync:** Added `onPlayStateChange` synchronization to `WebCodecsPreviewController` and end-of-clip rewind handling so the Play/Pause button always reflects live playback state.
+- **Zero-Lag Preview Cursor:** Upgraded `crates/motion-core` cursor smoothing to zero-phase forward-backward critically damped spring smoothing (0 ms phase delay), locked preview cursor/camera sampling to the exact decoded `VideoFrame` PTS (`activeFrame.timestamp`), and added sliding compressed-sample batch caching in `WebCodecsPreviewController`.
+- **Documentation & Demo Media:** Added a pure-black README banner (`docs/media/acuta-banner.png`), replaced the large repo MP4 link with an inline GitHub video embed of the updated v8 demo, and removed em dashes across documentation and UI copy.
+
 ## [1.0.0] - 2026-12-08
 
 Production-hardened Windows x64 release of **Acuta** (`acuta.exe`), verified end-to-end on real Windows hardware via `tools/verify-acuta.mjs` against compiled release binaries and Windows NSIS/WiX MSI installers.
@@ -22,7 +33,7 @@ Production-hardened Windows x64 release of **Acuta** (`acuta.exe`), verified end
 
 #### Split Audio Device Pickers, Window Filtering & Interactive Region Overlay (P1.3 / P1.4)
 - **Per-Device WASAPI Selection:** Added persisted `mic_device_id` and `system_device_id` fields across `StartRecordingRequest`, `AppSettings` (`settings.json`), and `DualAudioConfig`, paired with split quick-mute + chevron WASAPI device pickers with default badges and live refresh.
-- **Compact Capture Bar & Settings Popover:** Organized the Capture Bar into `[Display | Window | Region] | [Mic ▾] [Speaker ▾] | [FPS ▾] [Record] | [⚙] [Editor] [—] [×]` with Countdown (`0s/3s/5s`), Start/Stop & Pause/Resume hotkey editors, and Quality mode consolidated into the `⚙` Settings popover.
+- **Compact Capture Bar & Settings Popover:** Organized the Capture Bar into `[Display | Window | Region] | [Mic ▾] [Speaker ▾] | [FPS ▾] [Record] | [⚙] [Editor] [-] [×]` with Countdown (`0s/3s/5s`), Start/Stop & Pause/Resume hotkey editors, and Quality mode consolidated into the `⚙` Settings popover.
 - **Window Capture Filtering & Interactive Region Overlay:** Filtered Acuta's own windows, zero-size/cloaked UWP ghosts, and uncapturable tool windows in `crates/capture-win/src/window.rs` with live picker refresh, and upgraded `ui/src/components/RegionOverlay.tsx` with draggable corner/edge resize handles, re-drag adjustment, multi-DPI coordinate support, and explicit Confirm/Cancel controls.
 
 #### Anti-Slop Linting, Monochrome UI Redesign & Architecture Deepening (P2.1 / P3.1 / P3.2 / P4.1)
@@ -36,7 +47,7 @@ Production-hardened Windows x64 release of **Acuta** (`acuta.exe`), verified end
 
 ## [1.0.0-rc.1] - 2026-12-06 (Pre-release)
 
-Official Windows x64 pre-release of **Acuta** — a lightweight, high-FPS Windows desktop screen recorder and non-destructive video editor with no-blur zoom, distributed under **GPL-3.0-only**.
+Official Windows x64 pre-release of **Acuta**: a lightweight, high-FPS Windows desktop screen recorder and non-destructive video editor with no-blur zoom, distributed under **GPL-3.0-only**.
 
 ### Pre-release Highlights (`1.0.0-rc.1`)
 - **Official Rebrand to Acuta:** Updated product name, Tauri bundle identifier (`dev.acuta.desktop`), NSIS/WiX Windows installers (`Acuta_1.0.0_x64-setup.exe`, `Acuta_1.0.0_x64_en-US.msi`), window titles, system tray tooltips/menus, default paths (`%LOCALAPPDATA%\Acuta\`, `%USERPROFILE%\Videos\Acuta\`), and GPL-3.0 compliance notices (`SOURCE_OFFER.txt`, `THIRD_PARTY_NOTICES.md`).

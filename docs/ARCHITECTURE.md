@@ -1,4 +1,4 @@
-# Acuta — System Architecture
+# Acuta - System Architecture
 
 **Status:** Final v1.0 (2026-12-03; rebranded to Acuta 2026-12-06)  
 **Official Name:** Acuta  
@@ -14,7 +14,7 @@ Acuta is a Windows-first, lightweight, high-refresh-rate desktop screen recorder
 4. [Capture Engine](#4-capture-engine)
 5. [Telemetry Format](#5-telemetry-format)
 6. [Rendering Pipeline (Preview & Export Parity)](#6-rendering-pipeline-preview--export-parity)
-7. [Zoom Fidelity — No-Blur Zoom](#7-zoom-fidelity--no-blur-zoom)
+7. [Zoom Fidelity - No-Blur Zoom](#7-zoom-fidelity--no-blur-zoom)
 8. [Risks & Mitigations](#8-risks--mitigations)
 9. [UI & Design System](#9-ui--design-system)
 10. [Performance Budgets](#10-performance-budgets)
@@ -82,7 +82,7 @@ flowchart LR
 - **Tauri Main / UI Process:** Owns window management, system tray, global hotkey registration, IPC commands, and the WebView2 frontend (SolidJS + WebGPU preview). Runs with Per-Monitor DPI Aware v2 manifest.
 - **Capture Thread:** Runs at MMCSS `"Capture"` high priority. Owns the WGC `Direct3D11CaptureFramePool` or DXGI Desktop Duplication loop, stamps frames with QPC, crops via GPU copy, and hands D3D11 textures to the encoder queue.
 - **Encoder Thread:** Owns D3D11 VideoProcessor colour conversion and FFmpeg hardware encoder session, writing fragmented MP4 output.
-- **Hook Thread:** Dedicated thread at `THREAD_PRIORITY_TIME_CRITICAL` running only a Win32 `GetMessage` loop for `WH_MOUSE_LL`. Callback does zero allocations, locks, or I/O—only QPC read and SPSC ring push.
+- **Hook Thread:** Dedicated thread at `THREAD_PRIORITY_TIME_CRITICAL` running only a Win32 `GetMessage` loop for `WH_MOUSE_LL`. Callback does zero allocations, locks, or I/O-only QPC read and SPSC ring push.
 - **Telemetry Writer Thread:** Drains the lock-free SPSC ring, writes `telemetry.bin`, emits 1 Hz `Heartbeat` records, polls `GetCursorInfo` on change, hashes/deduplicates cursor bitmaps, and runs the hook watchdog.
 - **UIA / Focus Thread:** Dedicated thread with its own COM apartment running WinEvent hooks, `IUIAutomation` focus listener (throttled, bounded, timed-out), and `GetGUIThreadInfo` caret polling. Never blocks capture.
 - **Audio Threads:** Dedicated WASAPI loopback and microphone capture threads writing QPC-anchored Opus streams.
@@ -133,7 +133,7 @@ recorder/
 
 - **Windows 11:** Windows Graphics Capture (WGC) with a free-threaded `Direct3D11CaptureFramePool` (BGRA8), `IsCursorCaptureEnabled = false`, and `IsBorderRequired = false` (borderless).
 - **Windows 10 (2004 / 19041+):** Full-display capture uses DXGI Desktop Duplication (avoiding WGC's yellow border); window capture uses WGC (with the OS-enforced yellow border).
-- **Full Physical Resolution:** Frames are always captured at the display/window's native physical resolution—never downscaled at capture time—to preserve maximum detail for post-recording zoom (see [§7](#7-zoom-fidelity--no-blur-zoom)). Region crops are performed on the GPU via `ID3D11DeviceContext::CopySubresourceRegion`.
+- **Full Physical Resolution:** Frames are always captured at the display/window's native physical resolution-never downscaled at capture time-to preserve maximum detail for post-recording zoom (see [§7](#7-zoom-fidelity--no-blur-zoom)). Region crops are performed on the GPU via `ID3D11DeviceContext::CopySubresourceRegion`.
 
 ### Colour Conversion & Hardware Encoding (`VideoEncoder` Trait)
 
@@ -144,7 +144,7 @@ recorder/
 - **Quality Modes:**
   - **Standard (4:2:0 8-bit):** Default, broadest hardware decode support.
   - **Pristine (HEVC 4:4:4):** Offered when hardware 4:4:4 encode succeeds; preserves ClearType subpixel colour fringes and coloured syntax-highlighted text. *Phase 0 S3 ratified fallback:* Edge/WebView2 WebCodecs does not decode HEVC Rext 4:4:4 (`hw: false, sw: false`), so Pristine recordings automatically use the background H.264 4:2:0 preview proxy in the editor while native `wgpu` export reads the original Pristine 4:4:4 source directly (see [docs/spikes/RESULTS.md](./spikes/RESULTS.md)).
-- **Startup Capability Probing:** At first launch (and after GPU driver changes), short synthetic test encodes bound to each encoder's owning DXGI adapter LUID—with a strict per-encoder probe timeout (e.g., 3 s, avoiding Optimus/QSV stalls seen in Spike S1)—measure sustainable throughput per codec/resolution/FPS and cache results. If a user selects a configuration exceeding measured throughput (e.g., 4K@240 on a single NVENC engine), the FPS chip displays a warning and suggests a sustainable cap.
+- **Startup Capability Probing:** At first launch (and after GPU driver changes), short synthetic test encodes bound to each encoder's owning DXGI adapter LUID-with a strict per-encoder probe timeout (e.g., 3 s, avoiding Optimus/QSV stalls seen in Spike S1)-measure sustainable throughput per codec/resolution/FPS and cache results. If a user selects a configuration exceeding measured throughput (e.g., 4K@240 on a single NVENC engine), the FPS chip displays a warning and suggests a sustainable cap.
 
 ### Pause/Resume, Audio, and OS Edge Cases
 
@@ -224,7 +224,7 @@ Storing timestamps in source time ensures trim/cut edits never shift zoom segmen
 
 To eliminate visual drift between preview and export, both pipelines share the exact same `motion-core` crate and the exact same WGSL compositor passes, separated only by a small **Pass 0 prelude** that normalizes decoded video into a standard linear `rgba16float` working texture with a mipmap chain.
 
-### Pass 0 — Source Normalization (Platform Prelude)
+### Pass 0 - Source Normalization (Platform Prelude)
 
 - **Preview (WebView2 / WebGPU):** Rust demuxes `screen.mp4` and serves compressed samples over a Tauri custom URI scheme / binary IPC channel. WebCodecs `VideoDecoder` decodes hardware frames. `prelude_web.wgsl` imports the `VideoFrame` via `importExternalTexture`, converts it into a linear `rgba16float` `texture_2d`, and generates its mipmap chain.
 - **Export (Rust / `wgpu`):** FFmpeg decodes frames via `d3d11va`. `prelude_native.wgsl` samples the NV12 (or YUV444) planes with an explicit BT.709 limited-to-full matrix and sRGB-to-linear transfer into the identical `rgba16float` `texture_2d`, and generates its mipmap chain.
@@ -241,14 +241,14 @@ To eliminate visual drift between preview and export, both pipelines share the e
 
 ---
 
-## 7. Zoom Fidelity — No-Blur Zoom
+## 7. Zoom Fidelity - No-Blur Zoom
 
-Zoomed footage must look crisp in the final exported video—never like an upscaled blurry preview.
+Zoomed footage must look crisp in the final exported video-never like an upscaled blurry preview.
 
 ### Core Invariants
 
 1. **Direct-from-Source Export:** Export always renders zoomed regions directly from the full-resolution source frames in `screen.mp4`. It never upscales a preview buffer or a pre-rendered output-resolution frame.
-2. **Single Resample Pass:** Camera zoom, pan, framing padding, and output scaling are composed into a **single transformation matrix** per frame. Source pixels are resampled exactly once into output pixels—no chained resampling.
+2. **Single Resample Pass:** Camera zoom, pan, framing padding, and output scaling are composed into a **single transformation matrix** per frame. Source pixels are resampled exactly once into output pixels-no chained resampling.
 3. **Full-Resolution Capture:** Capture never downscales the source display or window. On high-DPI displays (e.g., 4K / 1440p), every physical pixel is recorded; Pristine mode (HEVC 4:4:4) further preserves ClearType subpixel colour edges on small UI text.
 
 ### Physics of Lossless Zoom
@@ -271,11 +271,11 @@ Z_max = capture_px / output_px
 | 2560x1440 (1440p) | 1920x1080 (1080p) | **1.33x** |
 | 1920x1080 (1080p) | 1920x1080 (1080p) | **1.00x** |
 
-Whenever zoom `<= Z_max` (`s >= 1`), every output pixel is backed by at least one real captured source pixel—eliminating upscale blur.
+Whenever zoom `<= Z_max` (`s >= 1`), every output pixel is backed by at least one real captured source pixel-eliminating upscale blur.
 
 ### Regime-Based Resampling (Shared WGSL)
 
-- **`s > 1` (Downscale — framed view or partial zoom on hi-DPI source):** Select mip level from `log2(s)` and sample with a 16-tap Catmull-Rom bicubic filter. Prevents aliasing and text shimmer during animated zoom transitions.
+- **`s > 1` (Downscale - framed view or partial zoom on hi-DPI source):** Select mip level from `log2(s)` and sample with a 16-tap Catmull-Rom bicubic filter. Prevents aliasing and text shimmer during animated zoom transitions.
 - **`s == 1` and Static Hold:** Snap camera translation to the exact source pixel grid and use point sampling for bit-exact 1:1 source pixels.
 - **Static Holds at Any Scale:** Snap camera translation to the output pixel grid to avoid half-pixel phase softness.
 - **`s < 1` (Upscaling beyond `Z_max`, opt-in only):** Apply AMD FidelityFX FSR 1 EASU (edge-adaptive spatial upscaling, MIT license) with optional RCAS sharpening, falling back to Catmull-Rom. *Honest constraint:* pixels never captured cannot be invented; EASU/RCAS minimizes perceptual softness on UI edges without hallucinating detail.
@@ -313,7 +313,7 @@ A dedicated test-pattern application (1 px grid lines, 9 pt ClearType text, colo
 - **Risk:** GIF frame delays are stored in integer centiseconds (10 ms steps), capping practical frame rates at 50 / 33.3 / 25 fps.
 - **Impact:** Users expecting 120–144 fps GIFs get uneven cadence or broken playback in browsers.
 - **Mitigation:** Restrict GIF preset options to 50 / 33 / 25 fps; use timestamp-based frame accumulation (never "every Nth frame") for even motion; encode with `gifski` per-frame palettes; default max width 1280 px with a live file-size estimate.
-- **Fallback:** Provide a first-class **"Web Loop"** preset (muted, looping MP4/WebM at full native FPS—what social platforms convert GIFs into). APNG/animated WebP are post-1.0.
+- **Fallback:** Provide a first-class **"Web Loop"** preset (muted, looping MP4/WebM at full native FPS-what social platforms convert GIFs into). APNG/animated WebP are post-1.0.
 - **Verification:** Automated test verifying GIF frame delay headers match the selected FPS and total duration stays within one frame of source.
 - **Phase:** Phase 4 (M4.2).
 
@@ -445,7 +445,7 @@ All metrics below are **engineering targets** verified during Phase 0 spikes and
 ## 12. Security & Privacy
 
 - **No Keystroke Text Logging:** Plain typed characters are never captured or persisted.
-- **Minimal Accessibility Metadata:** UI Automation records only bounding rectangles and control type enums—never element names, labels, window text, or clipboard data.
+- **Minimal Accessibility Metadata:** UI Automation records only bounding rectangles and control type enums-never element names, labels, window text, or clipboard data.
 - **Local-First:** All recordings, telemetry, and projects remain strictly local on disk; zero telemetry/analytics phone-home.
 - **Transparent Recording Indicator:** The recording pill and tray indicator remain visible whenever capture is active.
 - **Safe Storage & CI Hygiene:** Recording folders inherit user-only OS ACL defaults; CI runs secret scanning (`gitleaks`) on every pull request.
