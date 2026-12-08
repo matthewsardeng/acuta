@@ -164,32 +164,27 @@ jobs:
             $assets += (Resolve-Path "docs/media/acuta-demo.mp4").Path
           }
           $statusNote = if ($isPrerelease) {
-            "> **Official Pre-release ($tag):** Feature-complete Windows x64 release candidate for testing and feedback. Authenticode and updater signing keys will be provisioned prior to final stable release."
+            "Pre-release build ($tag) for Windows x64."
           } else {
-            "Official Windows x64 release of **Acuta**."
+            "Windows x64 release of **Acuta**."
           }
           $notes = @(
-            "## Acuta $tag (Windows x64)",
+            "## Acuta $tag",
             '',
             $statusNote,
             '',
-            '### Download & Package Assets',
+            '### Assets',
             '- **NSIS Installer (`Acuta_1.0.0_x64-setup.exe`):** Recommended per-user Windows x64 installer.',
             '- **WiX Installer (`Acuta_1.0.0_x64_en-US.msi`):** Standard Windows Installer package.',
             '- **Checksums (`SHA256SUMS.txt`):** SHA-256 hashes for verifying installer integrity.',
-            '- **Walkthrough Video (`acuta-demo.mp4`):** Full HD product demo video.',
-            '',
-            "### What's Included in the Software Package",
-            '- **Acuta Desktop App:** Tauri 2 + Rust + SolidJS with WebCodecs/WebGPU preview and native `wgpu 30` DX12 export.',
-            '- **Bundled FFmpeg 8.0.1 (GPL-3.0):** `avcodec-62.dll`, `avdevice-62.dll`, `avfilter-11.dll`, `avformat-62.dll`, `avutil-60.dll`, `swresample-6.dll`, `swscale-9.dll`, and `ffmpeg.exe`.',
-            '- **Vector Cursor Set & WebView2 Bootstrapper:** 11 bundled SVG cursors (`assets/cursors/`) and silent Microsoft Edge WebView2 bootstrapper.',
-            '- **GPL-3.0 Compliance Bundle (`licenses/`):** `LICENSE-GPL-3.0.txt`, `THIRD_PARTY_NOTICES.md`, `SOURCE_OFFER.txt`, `FFMPEG-LICENSE.txt`, and `FFMPEG-README.txt`.',
+            '- **Product Demo (`acuta-demo.mp4`):** 1080p60 product demo video.',
             '',
             '### System Requirements',
-            '- Windows 10 version 2004 (build 19041) or later, or Windows 11 (64-bit x64).',
+            '- Windows 10 (version 2004 / build 19041 or later) or Windows 11 (64-bit x64).',
+            '- Microsoft Edge WebView2 Runtime (installed automatically if absent).',
             '- Direct3D 11/12 GPU (NVIDIA NVENC, Intel QSV, or AMD AMF recommended; CPU fallback included).',
             '',
-            'Distributed under **GPL-3.0-only**. See `CHANGELOG.md` and `THIRD_PARTY_NOTICES.md` for full details.'
+            'Licensed under **GPL-3.0-only**. See `CHANGELOG.md` and `THIRD_PARTY_NOTICES.md` for details.'
           ) -join "`n"
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
