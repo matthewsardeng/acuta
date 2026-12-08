@@ -378,4 +378,75 @@ describe("PreviewPlaybackPipeline (M3.2)", () => {
       globalThis.cancelAnimationFrame = origCaf;
     }
   });
+
+  it("renders compositor params at continuous currentTimeUs rather than stale VFR frame timestamp", async () => {
+    const observedPts: Array<number> = [];
+    const renderedFrames: Array<unknown> = [];
+    const fakeFrame = {
+      timestamp: 0,
+      close: () => {},
+    } as unknown as VideoFrame;
+
+    const ctrl = new WebCodecsPreviewController(
+      {
+        recording_folder: "rec",
+        is_proxy: false,
+        proxy_status: { state: "idle" },
+        codec: "avc1.64002a",
+        description_b64: "",
+        width: 1920,
+        height: 1080,
+        duration_us: 2_000_000,
+        frame_rate_hint: 60,
+        samples_base_url: "http://127.0.0.1/samples",
+        sample_count: 2,
+        samples: [
+          {
+            index: 0,
+            pts_us: 0,
+            duration_us: 1_000_000,
+            is_keyframe: true,
+            keyframe_index: 0,
+          },
+          {
+            index: 1,
+            pts_us: 1_000_000,
+            duration_us: 1_000_000,
+            is_keyframe: false,
+            keyframe_index: 0,
+          },
+        ],
+        audio_tracks: [],
+      },
+      {
+        renderVideoFrame: (f: unknown) => {
+          renderedFrames.push(f);
+        },
+      } as never,
+      { width: 1920, height: 1080 } as HTMLCanvasElement,
+      null,
+      undefined,
+      (renderTimeUs) => {
+        observedPts.push(renderTimeUs);
+        return {};
+      },
+    );
+
+    // Seed cached VFR frame at t=0 and seek to t=350ms (mid-VFR hold)
+    (ctrl as unknown as { activeFrame: VideoFrame }).activeFrame = fakeFrame;
+    (ctrl as unknown as { frameCache: Map<number, VideoFrame> }).frameCache.set(
+      0,
+      fakeFrame,
+    );
+    (ctrl as unknown as { decoder: unknown }).decoder = {
+      state: "configured",
+      decodeQueueSize: 0,
+      close: () => {},
+    };
+
+    await ctrl.seekToUs(350_000);
+    expect(renderedFrames.length).toBeGreaterThanOrEqual(1);
+    expect(observedPts.at(-1)).toBe(350_000);
+    ctrl.dispose();
+  });
 });

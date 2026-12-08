@@ -151,6 +151,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $tag = $env:GITHUB_REF_NAME
+          $ver = $tag.TrimStart('v')
           $isPrerelease = ($tag -match '-')
           $title = if ($isPrerelease) { "Acuta $tag (Pre-release)" } else { "Acuta $tag" }
           $assets = @(
@@ -174,8 +175,8 @@ jobs:
             $statusNote,
             '',
             '### Assets',
-            '- **NSIS Installer (`Acuta_1.0.0_x64-setup.exe`):** Recommended per-user Windows x64 installer.',
-            '- **WiX Installer (`Acuta_1.0.0_x64_en-US.msi`):** Standard Windows Installer package.',
+            "- **NSIS Installer (``Acuta_${ver}_x64-setup.exe``):** Recommended per-user Windows x64 installer.",
+            "- **WiX Installer (``Acuta_${ver}_x64_en-US.msi``):** Standard Windows Installer package.",
             '- **Checksums (`SHA256SUMS.txt`):** SHA-256 hashes for verifying installer integrity.',
             '- **Product Demo (`acuta-demo.mp4`):** 1080p60 product demo video.',
             '',

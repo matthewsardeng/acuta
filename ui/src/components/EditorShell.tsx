@@ -169,6 +169,7 @@ export function EditorShell() {
   const motionClient = new MotionWorkerClient();
   let autoZoomWasmPromise: Promise<MotionCoreWasm> | null = null;
   let cursorAtlasWasm: RenderCursorAtlasWasm | null = null;
+  let cursorPrewarmTimer: ReturnType<typeof setTimeout> | null = null;
   const decodedCursorBitmaps = new Map<string, DecodedCursorBitmap>();
   const pendingCursorBitmapFetches = new Set<string>();
   let loadedBgImageUrl: string | null = null;
@@ -177,9 +178,11 @@ export function EditorShell() {
   let gpuRenderer: WebGpuPreviewRenderer | null = null;
   let previewController: WebCodecsPreviewController | null = null;
   let syntheticPlayRafId: number | null = null;
+  let html5PlayRafId: number | null = null;
   let syntheticLastPerfMs = 0;
   let syntheticExportTimer: ReturnType<typeof setInterval> | null = null;
   let syntheticExportJobId = 1;
+  let lastFullBakeKey = "";
 
   const forceProxyMode =
     typeof window !== "undefined" &&
@@ -424,6 +427,10 @@ export function EditorShell() {
     if (syntheticPlayRafId !== null) {
       cancelAnimationFrame(syntheticPlayRafId);
       syntheticPlayRafId = null;
+    }
+    if (html5PlayRafId !== null) {
+      cancelAnimationFrame(html5PlayRafId);
+      html5PlayRafId = null;
     }
   };
 
@@ -732,11 +739,10 @@ export function EditorShell() {
     }
   };
 
-  createEffect(() => {
-    const p = project();
+  const telemetryBakeBase = createMemo(() => {
     const ws = workspace();
-    if (!p || !ws) {
-      return;
+    if (!ws) {
+      return null;
     }
     const timeline = telemetryTimeline();
     const dims = sourceDims();
@@ -744,9 +750,7 @@ export function EditorShell() {
       1,
       Math.min(600_000, Math.round(durationUs() / 1000)),
     );
-    const config = cursorSettingsToBakeConfig(p.cursor);
 
-    let input: CursorBakeInput;
     if (timeline && timeline.move_t_us.length > 0) {
       const moveLen = Math.min(
         timeline.move_t_us.length,
@@ -792,7 +796,8 @@ export function EditorShell() {
         clickY[i] = downs[i].y;
       }
 
-      input = {
+      return {
+        key: `${ws.recording_folder}|real|${durationMs}|${dims.width}x${dims.height}`,
         moveTUs,
         moveX,
         moveY,
@@ -802,57 +807,169 @@ export function EditorShell() {
         clickX,
         clickY,
         durationMs,
-        config,
-        zoomSegments: p.zoom.segments,
-        sourceWidth: dims.width,
-        sourceHeight: dims.height,
-      };
-    } else {
-      const steps = Math.max(2, Math.min(240, Math.ceil(durationMs / 250)));
-      const moveTUs = new BigUint64Array(steps);
-      const moveX = new Float32Array(steps);
-      const moveY = new Float32Array(steps);
-      for (let i = 0; i < steps; i += 1) {
-        const frac = i / (steps - 1);
-        moveTUs[i] = BigInt(Math.round(frac * durationMs * 1000));
-        moveX[i] = dims.width * (0.2 + 0.6 * frac);
-        moveY[i] = dims.height * (0.5 + 0.15 * Math.sin(frac * Math.PI * 2));
-      }
-      const clicks = ws.click_timestamps_us ?? [];
-      const clickTUs = new BigUint64Array(clicks.length);
-      const clickX = new Float32Array(clicks.length);
-      const clickY = new Float32Array(clicks.length);
-      for (let i = 0; i < clicks.length; i += 1) {
-        const frac = Math.min(
-          1,
-          Math.max(0, clicks[i] / Math.max(1, durationMs * 1000)),
-        );
-        clickTUs[i] = BigInt(Math.max(0, Math.round(clicks[i])));
-        clickX[i] = dims.width * (0.2 + 0.6 * frac);
-        clickY[i] = dims.height * (0.5 + 0.15 * Math.sin(frac * Math.PI * 2));
-      }
-      input = {
-        moveTUs,
-        moveX,
-        moveY,
-        gapStartUs: new BigUint64Array(0),
-        gapEndUs: new BigUint64Array(0),
-        clickTUs,
-        clickX,
-        clickY,
-        durationMs,
-        config,
-        zoomSegments: p.zoom.segments,
         sourceWidth: dims.width,
         sourceHeight: dims.height,
       };
     }
+
+    const steps = Math.max(2, Math.min(240, Math.ceil(durationMs / 250)));
+    const moveTUs = new BigUint64Array(steps);
+    const moveX = new Float32Array(steps);
+    const moveY = new Float32Array(steps);
+    for (let i = 0; i < steps; i += 1) {
+      const frac = i / (steps - 1);
+      moveTUs[i] = BigInt(Math.round(frac * durationMs * 1000));
+      moveX[i] = dims.width * (0.2 + 0.6 * frac);
+      moveY[i] = dims.height * (0.5 + 0.15 * Math.sin(frac * Math.PI * 2));
+    }
+    const clicks = ws.click_timestamps_us ?? [];
+    const clickTUs = new BigUint64Array(clicks.length);
+    const clickX = new Float32Array(clicks.length);
+    const clickY = new Float32Array(clicks.length);
+    for (let i = 0; i < clicks.length; i += 1) {
+      const frac = Math.min(
+        1,
+        Math.max(0, clicks[i] / Math.max(1, durationMs * 1000)),
+      );
+      clickTUs[i] = BigInt(Math.max(0, Math.round(clicks[i])));
+      clickX[i] = dims.width * (0.2 + 0.6 * frac);
+      clickY[i] = dims.height * (0.5 + 0.15 * Math.sin(frac * Math.PI * 2));
+    }
+    return {
+      key: `${ws.recording_folder}|synth|${durationMs}|${dims.width}x${dims.height}`,
+      moveTUs,
+      moveX,
+      moveY,
+      gapStartUs: new BigUint64Array(0),
+      gapEndUs: new BigUint64Array(0),
+      clickTUs,
+      clickX,
+      clickY,
+      durationMs,
+      sourceWidth: dims.width,
+      sourceHeight: dims.height,
+    };
+  });
+
+  const cursorSettingsKey = createMemo(() =>
+    JSON.stringify(project()?.cursor ?? null),
+  );
+  const zoomSegmentsKey = createMemo(() =>
+    JSON.stringify(project()?.zoom.segments ?? []),
+  );
+
+  createEffect(() => {
+    const base = telemetryBakeBase();
+    const curKey = cursorSettingsKey();
+    void zoomSegmentsKey();
+    const p = project();
+    if (!base || !p) {
+      return;
+    }
+
+    const fullKey = `${base.key}|${curKey}`;
+    const existing = bakedTracks();
+    if (
+      fullKey === lastFullBakeKey &&
+      existing &&
+      existing.durationMs === base.durationMs
+    ) {
+      void motionClient
+        .bakeCameraOnly(
+          p.zoom.segments,
+          base.sourceWidth,
+          base.sourceHeight,
+          10.0,
+        )
+        .then((cam) => {
+          if (!cam) {
+            return;
+          }
+          setBakedTracks((prev) =>
+            prev && prev.durationMs === cam.camZoom.length
+              ? {
+                  ...prev,
+                  camCx: cam.camCx,
+                  camCy: cam.camCy,
+                  camZoom: cam.camZoom,
+                  cameraBitHashHex: cam.cameraBitHashHex,
+                }
+              : prev,
+          );
+        })
+        .catch(() => {});
+      return;
+    }
+
+    lastFullBakeKey = fullKey;
+    const config = cursorSettingsToBakeConfig(p.cursor);
+    const input: CursorBakeInput = {
+      moveTUs: base.moveTUs,
+      moveX: base.moveX,
+      moveY: base.moveY,
+      gapStartUs: base.gapStartUs,
+      gapEndUs: base.gapEndUs,
+      clickTUs: base.clickTUs,
+      clickX: base.clickX,
+      clickY: base.clickY,
+      durationMs: base.durationMs,
+      config,
+      zoomSegments: p.zoom.segments,
+      sourceWidth: base.sourceWidth,
+      sourceHeight: base.sourceHeight,
+    };
 
     void motionClient.bake(input).then((tracks) => {
       if (tracks) {
         setBakedTracks(tracks);
       }
     });
+  });
+
+  const fallbackVideoTransform = createMemo(() => {
+    if (useWebGpuCanvas()) {
+      return undefined;
+    }
+    const tracks = bakedTracks();
+    if (!tracks || tracks.durationMs <= 0) {
+      return undefined;
+    }
+    const sample = sampleBakedMotionAtUs(tracks, currentTimeUs());
+    const z = Math.max(1.0, sample.camZoom);
+    if (z <= 1.0005) {
+      return undefined;
+    }
+    const dims = sourceDims();
+    const normX = Math.min(
+      1,
+      Math.max(0, sample.camCx / Math.max(1, dims.width)),
+    );
+    const normY = Math.min(
+      1,
+      Math.max(0, sample.camCy / Math.max(1, dims.height)),
+    );
+    const txPct = (0.5 - normX) * 100;
+    const tyPct = (0.5 - normY) * 100;
+    return `scale(${z.toFixed(4)}) translate3d(${txPct.toFixed(3)}%, ${tyPct.toFixed(3)}%, 0)`;
+  });
+
+  createEffect(() => {
+    if (useWebGpuCanvas() || !isPlaying() || !videoRef) {
+      if (html5PlayRafId !== null) {
+        cancelAnimationFrame(html5PlayRafId);
+        html5PlayRafId = null;
+      }
+      return;
+    }
+    const tick = () => {
+      if (!videoRef || videoRef.paused || videoRef.ended || useWebGpuCanvas()) {
+        html5PlayRafId = null;
+        return;
+      }
+      setCurrentTimeUs(Math.round(videoRef.currentTime * 1_000_000));
+      html5PlayRafId = requestAnimationFrame(tick);
+    };
+    html5PlayRafId = requestAnimationFrame(tick);
   });
 
   const startSyntheticPlayback = () => {
@@ -1128,6 +1245,15 @@ export function EditorShell() {
     setExportToast(`Export saved to ${outputPath}`);
   };
 
+  const openCaptureBar = () => {
+    if (!tauri) {
+      return;
+    }
+    void invokeCommand("show_capture_bar").catch((error: unknown) =>
+      setErrorMsg(String(error)),
+    );
+  };
+
   const openDebugViewer = async () => {
     const folder = workspace()?.recording_folder;
     if (!tauri) {
@@ -1209,11 +1335,18 @@ export function EditorShell() {
     })();
   });
 
+  const visualRerenderKey = createMemo(() => {
+    const p = project();
+    return JSON.stringify({
+      allowUp: p?.zoom.auto.allow_upscaling ?? false,
+      frame: p?.frame ?? null,
+      cursor: p?.cursor ?? null,
+    });
+  });
+
   createEffect(() => {
     void bakedTracks();
-    void project()?.zoom.auto.allow_upscaling;
-    void project()?.frame;
-    void project()?.cursor;
+    void visualRerenderKey();
     void cursorAtlasReady();
     void bgImageReadyTick();
     if (previewController && !previewController.isPlaying()) {
@@ -1222,10 +1355,31 @@ export function EditorShell() {
   });
 
   onMount(() => {
+    let prewarmCancelled = false;
     void RenderCursorAtlasWasm.instantiate()
       .then((wasm) => {
+        if (prewarmCancelled) {
+          return;
+        }
         cursorAtlasWasm = wasm;
         setCursorAtlasReady(true);
+        // Pre-warm common cursor buckets across zoom levels off the hot path
+        const buckets = [23, 32, 45, 64, 91, 128];
+        let idx = 0;
+        const warmNext = () => {
+          if (prewarmCancelled || !cursorAtlasWasm || idx >= buckets.length) {
+            cursorPrewarmTimer = null;
+            return;
+          }
+          try {
+            cursorAtlasWasm.getOrRasterizeAtlas(buckets[idx]);
+          } catch {
+            /* best-effort prewarm */
+          }
+          idx += 1;
+          cursorPrewarmTimer = setTimeout(warmNext, 16);
+        };
+        cursorPrewarmTimer = setTimeout(warmNext, 60);
       })
       .catch(() => {});
 
@@ -1315,6 +1469,11 @@ export function EditorShell() {
     window.addEventListener("beforeunload", onBeforeUnload);
 
     onCleanup(() => {
+      prewarmCancelled = true;
+      if (cursorPrewarmTimer !== null) {
+        clearTimeout(cursorPrewarmTimer);
+        cursorPrewarmTimer = null;
+      }
       void flushSave();
       autosaver.cancel();
       stopSyntheticExport();
@@ -1409,6 +1568,14 @@ export function EditorShell() {
             onClick={() => void flushSave()}
           >
             {saveStatusLabel()}
+          </button>
+          <button
+            type="button"
+            class="bar-chip"
+            title="Show Acuta Capture Bar"
+            onClick={openCaptureBar}
+          >
+            Recorder
           </button>
           <button
             type="button"
@@ -1546,6 +1713,14 @@ export function EditorShell() {
                           <video
                             ref={videoRef}
                             class="editor-preview__video"
+                            style={
+                              fallbackVideoTransform()
+                                ? {
+                                    transform: fallbackVideoTransform(),
+                                    "will-change": "transform",
+                                  }
+                                : undefined
+                            }
                             src={url()}
                             preload="auto"
                             muted

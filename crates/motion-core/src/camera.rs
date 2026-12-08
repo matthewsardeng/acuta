@@ -50,14 +50,7 @@ pub fn eval_easing_f32(curve: EasingCurve, t: f32) -> f32 {
             let inv = 1.0 - u;
             1.0 - inv * inv * inv
         }
-        EasingCurve::EaseInOut => {
-            if u < 0.5 {
-                4.0 * u * u * u
-            } else {
-                let k = -2.0 * u + 2.0;
-                1.0 - (k * k * k) * 0.5
-            }
-        }
+        EasingCurve::EaseInOut => u * u * u * (u * (u * 6.0 - 15.0) + 10.0),
         EasingCurve::Spring => {
             const K: f32 = 6.0;
             let e_end = det_exp_f32(-K);
@@ -77,7 +70,7 @@ pub struct ZoomEaseSpec {
 impl Default for ZoomEaseSpec {
     fn default() -> Self {
         Self {
-            duration_ms: 350,
+            duration_ms: 550,
             curve: EasingCurve::EaseInOut,
         }
     }
@@ -543,7 +536,7 @@ pub fn bake_camera_tracks_into(
     sorted_idx.sort_by_key(|&i| (segments[i].start_us, segments[i].end_us));
 
     let mut seg_cursor = 0usize;
-    let mut active_seg_id: Option<usize> = None;
+    let mut prev_had_follow = false;
 
     let mut follow_tx = full_cx;
     let mut follow_ty = full_cy;
@@ -559,95 +552,147 @@ pub fn bake_camera_tracks_into(
             seg_cursor += 1;
         }
 
-        let current = if seg_cursor < sorted_idx.len() {
-            let idx = sorted_idx[seg_cursor];
-            let s = &segments[idx];
-            if t_us >= s.start_us && t_us < s.end_us {
-                Some((idx, s))
-            } else {
-                None
+        let mut active_count = 0usize;
+        let mut follow_dz: Option<f32> = None;
+        let mut scan = seg_cursor;
+        while scan < sorted_idx.len() {
+            let s = &segments[sorted_idx[scan]];
+            if s.start_us > t_us {
+                break;
             }
-        } else {
-            None
-        };
+            if t_us < s.end_us {
+                active_count += 1;
+                if let CameraZoomTarget::FollowCursor { dead_zone_px } = s.target {
+                    follow_dz = Some(dead_zone_px);
+                }
+            }
+            scan += 1;
+        }
 
-        let Some((idx, seg)) = current else {
-            active_seg_id = None;
+        if active_count == 0 {
+            prev_had_follow = false;
             out_cam_cx[ms] = full_cx;
             out_cam_cy[ms] = full_cy;
             out_cam_zoom[ms] = 1.0;
             continue;
-        };
+        }
 
-        let seg_dur_us = seg.end_us - seg.start_us;
-        let raw_in_us = u64::from(seg.ease_in.duration_ms) * 1_000;
-        let raw_out_us = u64::from(seg.ease_out.duration_ms) * 1_000;
-        let sum_ease = raw_in_us.saturating_add(raw_out_us);
-        let (eff_in_us, eff_out_us) = if sum_ease > seg_dur_us && sum_ease > 0 {
-            let scaled_in = (raw_in_us.saturating_mul(seg_dur_us)) / sum_ease;
-            (scaled_in, seg_dur_us.saturating_sub(scaled_in))
-        } else {
-            (raw_in_us, raw_out_us)
-        };
-
-        let elapsed_us = t_us - seg.start_us;
-        let rem_us = seg.end_us - t_us;
-        let env = if eff_in_us > 0 && elapsed_us < eff_in_us {
-            let u = (elapsed_us as f32) / (eff_in_us as f32);
-            eval_easing_f32(seg.ease_in.curve, u)
-        } else if eff_out_us > 0 && rem_us < eff_out_us {
-            let u_out = 1.0 - (rem_us as f32) / (eff_out_us as f32);
-            1.0 - eval_easing_f32(seg.ease_out.curve, u_out)
-        } else {
-            1.0
-        };
-
-        let seg_scale = seg.scale.max(1.0);
-        let zoom = 1.0 + (seg_scale - 1.0) * env;
-
-        let (focus_x, focus_y) = match seg.target {
-            CameraZoomTarget::FollowCursor { dead_zone_px } => {
-                let cx = cursor_x[ms];
-                let cy = cursor_y[ms];
-                if active_seg_id != Some(idx) {
-                    active_seg_id = Some(idx);
-                    follow_tx = cx;
-                    follow_ty = cy;
-                    follow_x = cx;
-                    follow_y = cy;
-                    follow_vx = 0.0;
-                    follow_vy = 0.0;
-                } else {
-                    let dz = dead_zone_px.max(0.0);
-                    let dx = cx - follow_tx;
-                    let dy = cy - follow_ty;
-                    let dist_sq = dx * dx + dy * dy;
-                    if dist_sq > dz * dz {
-                        if dz <= 0.0 {
-                            follow_tx = cx;
-                            follow_ty = cy;
-                        } else {
-                            let dist = dist_sq.sqrt();
-                            let shift = (dist - dz) / dist;
-                            follow_tx += dx * shift;
-                            follow_ty += dy * shift;
-                        }
+        if let Some(dead_zone_px) = follow_dz {
+            let cx = cursor_x[ms];
+            let cy = cursor_y[ms];
+            if !prev_had_follow {
+                prev_had_follow = true;
+                follow_tx = cx;
+                follow_ty = cy;
+                follow_x = cx;
+                follow_y = cy;
+                follow_vx = 0.0;
+                follow_vy = 0.0;
+            } else {
+                let dz = dead_zone_px.max(0.0);
+                let dx = cx - follow_tx;
+                let dy = cy - follow_ty;
+                let dist_sq = dx * dx + dy * dy;
+                if dist_sq > dz * dz {
+                    if dz <= 0.0 {
+                        follow_tx = cx;
+                        follow_ty = cy;
+                    } else {
+                        let dist = dist_sq.sqrt();
+                        let shift = (dist - dz) / dist;
+                        follow_tx += dx * shift;
+                        follow_ty += dy * shift;
                     }
-                    (follow_x, follow_vx) = cam_spring.advance(follow_x, follow_vx, follow_tx);
-                    (follow_y, follow_vy) = cam_spring.advance(follow_y, follow_vy, follow_ty);
                 }
-                (follow_x, follow_y)
+                (follow_x, follow_vx) = cam_spring.advance(follow_x, follow_vx, follow_tx);
+                (follow_y, follow_vy) = cam_spring.advance(follow_y, follow_vy, follow_ty);
             }
-            CameraZoomTarget::FixedRect { x, y, w, h } => {
-                active_seg_id = Some(idx);
-                (x + w * 0.5, y + h * 0.5)
+        } else {
+            prev_had_follow = false;
+        }
+
+        let mut sum_w = 0.0_f32;
+        let mut acc_x = 0.0_f32;
+        let mut acc_y = 0.0_f32;
+        let mut acc_w = 0.0_f32;
+        let mut acc_h = 0.0_f32;
+        let mut single_rect = (0.0_f32, 0.0_f32, src_w, src_h);
+
+        let mut scan_eval = seg_cursor;
+        while scan_eval < sorted_idx.len() {
+            let seg = &segments[sorted_idx[scan_eval]];
+            if seg.start_us > t_us {
+                break;
             }
+            scan_eval += 1;
+            if t_us >= seg.end_us {
+                continue;
+            }
+
+            let seg_dur_us = seg.end_us - seg.start_us;
+            let raw_in_us = u64::from(seg.ease_in.duration_ms) * 1_000;
+            let raw_out_us = u64::from(seg.ease_out.duration_ms) * 1_000;
+            let sum_ease = raw_in_us.saturating_add(raw_out_us);
+            let (eff_in_us, eff_out_us) = if sum_ease > seg_dur_us && sum_ease > 0 {
+                let scaled_in = (raw_in_us.saturating_mul(seg_dur_us)) / sum_ease;
+                (scaled_in, seg_dur_us.saturating_sub(scaled_in))
+            } else {
+                (raw_in_us, raw_out_us)
+            };
+
+            let elapsed_us = t_us - seg.start_us;
+            let rem_us = seg.end_us - t_us;
+            let env = if eff_in_us > 0 && elapsed_us < eff_in_us {
+                let u = (elapsed_us as f32) / (eff_in_us as f32);
+                eval_easing_f32(seg.ease_in.curve, u)
+            } else if eff_out_us > 0 && rem_us < eff_out_us {
+                let u_out = 1.0 - (rem_us as f32) / (eff_out_us as f32);
+                1.0 - eval_easing_f32(seg.ease_out.curve, u_out)
+            } else {
+                1.0
+            };
+
+            let seg_scale = seg.scale.max(1.0);
+            let tw = src_w / seg_scale;
+            let th = src_h / seg_scale;
+
+            let (focus_x, focus_y) = match seg.target {
+                CameraZoomTarget::FollowCursor { .. } => (follow_x, follow_y),
+                CameraZoomTarget::FixedRect { x, y, w, h } => (x + w * 0.5, y + h * 0.5),
+            };
+
+            let (target_cx, target_cy) =
+                clamp_center_to_bounds(focus_x, focus_y, seg_scale, src_w, src_h);
+            let tx0 = target_cx - tw * 0.5;
+            let ty0 = target_cy - th * 0.5;
+
+            let crop_x = tx0 * env;
+            let crop_y = ty0 * env;
+            let crop_w = src_w + (tw - src_w) * env;
+            let crop_h = src_h + (th - src_h) * env;
+
+            if active_count == 1 {
+                single_rect = (crop_x, crop_y, crop_w, crop_h);
+                break;
+            }
+            let w = env * env + 1e-6;
+            sum_w += w;
+            acc_x += crop_x * w;
+            acc_y += crop_y * w;
+            acc_w += crop_w * w;
+            acc_h += crop_h * w;
+        }
+
+        let (final_x, final_y, final_w, final_h) = if active_count == 1 {
+            single_rect
+        } else {
+            let inv = 1.0 / sum_w.max(1e-6);
+            (acc_x * inv, acc_y * inv, acc_w * inv, acc_h * inv)
         };
 
-        let (target_cx, target_cy) =
-            clamp_center_to_bounds(focus_x, focus_y, seg_scale, src_w, src_h);
-        let blended_cx = full_cx + (target_cx - full_cx) * env;
-        let blended_cy = full_cy + (target_cy - full_cy) * env;
+        let zoom = (src_w / final_w.max(1.0)).max(1.0);
+        let blended_cx = final_x + final_w * 0.5;
+        let blended_cy = final_y + final_h * 0.5;
         let (clamped_cx, clamped_cy) =
             clamp_center_to_bounds(blended_cx, blended_cy, zoom, src_w, src_h);
 

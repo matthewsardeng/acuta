@@ -210,14 +210,20 @@ export class WebCodecsPreviewController {
   private decoder: VideoDecoder | null = null;
   private decoderNeedsKeyframe = true;
   private lastDecodedIndex = -1;
+  private lastFedIndex = -1;
   private frameCache = new Map<number, VideoFrame>();
-  private readonly maxCacheFrames = 4;
+  private readonly maxCacheFrames = 12;
   private sampleCache = new Map<number, BinaryBatchSample>();
   private readonly maxCachedSamples = 512;
+  private readonly decodeLookahead = 6;
+  private readonly maxDecodeQueueSize = 8;
+  private prefetchInFlight = false;
+  private staticSeekActive = false;
 
   private activeFrame: VideoFrame | null = null;
   private busy = false;
   private queuedSeekUs: number | null = null;
+  private queuedPlaybackIdx: number | null = null;
   private playing = false;
   private playRafId: number | null = null;
   private playStartPerfMs = 0;
@@ -273,12 +279,45 @@ export class WebCodecsPreviewController {
       return;
     }
     const ts = frame.timestamp;
+    const sampleIdx = findSampleIndexAtTime(this.index.samples, ts);
+
+    if (!this.staticSeekActive) {
+      if (sampleIdx >= 0) {
+        this.cacheFrame(sampleIdx, frame);
+        this.lastDecodedIndex = Math.max(this.lastDecodedIndex, sampleIdx);
+      } else {
+        frame.close();
+        return;
+      }
+      const curIdx = findSampleIndexAtTime(
+        this.index.samples,
+        this.currentTimeUs,
+      );
+      if (
+        !this.activeFrame ||
+        (sampleIdx <= curIdx && ts >= this.activeFrame.timestamp)
+      ) {
+        this.activeFrame = frame;
+      }
+      if (
+        this.pendingResolve &&
+        (this.pendingTargetPtsUs < 0 || ts >= this.pendingTargetPtsUs - 1500)
+      ) {
+        const resolve = this.pendingResolve;
+        this.pendingResolve = null;
+        resolve(frame);
+      }
+      return;
+    }
+
     const isTarget =
       this.pendingTargetPtsUs < 0 ||
       Math.abs(ts - this.pendingTargetPtsUs) <= 1500;
 
     if (isTarget) {
-      if (this.activeFrame && this.activeFrame !== frame) {
+      if (sampleIdx >= 0) {
+        this.cacheFrame(sampleIdx, frame);
+      } else if (this.activeFrame && this.activeFrame !== frame) {
         let cached = false;
         for (const v of this.frameCache.values()) {
           if (v === this.activeFrame) {
@@ -296,6 +335,13 @@ export class WebCodecsPreviewController {
         this.pendingResolve = null;
         resolve(frame);
       }
+    } else if (
+      sampleIdx >= 0 &&
+      this.pendingTargetPtsUs >= 0 &&
+      ts > this.pendingTargetPtsUs - 200_000 &&
+      ts < this.pendingTargetPtsUs
+    ) {
+      this.cacheFrame(sampleIdx, frame);
     } else {
       frame.close();
     }
@@ -320,20 +366,114 @@ export class WebCodecsPreviewController {
     }
   }
 
+  private pickBestCachedFrame(targetIdx: number): VideoFrame | null {
+    const exact = this.frameCache.get(targetIdx);
+    if (exact) {
+      return exact;
+    }
+    let bestIdx = -1;
+    let bestFrame: VideoFrame | null = null;
+    for (const [idx, frame] of this.frameCache.entries()) {
+      if (idx <= targetIdx && idx > bestIdx) {
+        bestIdx = idx;
+        bestFrame = frame;
+      }
+    }
+    return bestFrame;
+  }
+
+  private async fetchSamplesIntoCache(
+    startIndex: number,
+    endIndex: number,
+  ): Promise<Array<BinaryBatchSample>> {
+    const chunks: Array<BinaryBatchSample> = [];
+    let cursor = startIndex;
+    while (cursor <= endIndex && !this.disposed) {
+      const cachedSample = this.sampleCache.get(cursor);
+      if (cachedSample) {
+        chunks.push(cachedSample);
+        cursor += 1;
+        continue;
+      }
+      const fetchCount = Math.min(64, this.index.samples.length - cursor);
+      if (fetchCount <= 0) {
+        break;
+      }
+      const url = `${this.index.samples_base_url}?start=${cursor}&count=${fetchCount}`;
+      const resp = await fetch(url);
+      if (!resp.ok) {
+        return chunks;
+      }
+      const batch = parseSampleBatchBinary(await resp.arrayBuffer());
+      if (batch.length === 0) {
+        break;
+      }
+      for (const s of batch) {
+        this.sampleCache.set(s.index, s);
+      }
+      while (this.sampleCache.size > this.maxCachedSamples) {
+        const oldest = this.sampleCache.keys().next().value;
+        if (oldest === undefined) {
+          break;
+        }
+        this.sampleCache.delete(oldest);
+      }
+      for (const s of batch) {
+        if (s.index >= cursor && s.index <= endIndex) {
+          chunks.push(s);
+        }
+      }
+      cursor = Math.min(endIndex + 1, cursor + batch.length);
+    }
+    return chunks;
+  }
+
+  private maybePrefetchSamples(fromIndex: number): void {
+    const nextIdx = fromIndex + 32;
+    if (
+      this.prefetchInFlight ||
+      this.disposed ||
+      nextIdx >= this.index.samples.length ||
+      this.sampleCache.has(nextIdx)
+    ) {
+      return;
+    }
+    this.prefetchInFlight = true;
+    const fetchCount = Math.min(64, this.index.samples.length - nextIdx);
+    const url = `${this.index.samples_base_url}?start=${nextIdx}&count=${fetchCount}`;
+    void fetch(url)
+      .then((resp) => (resp.ok ? resp.arrayBuffer() : null))
+      .then((buf) => {
+        if (!buf || this.disposed) {
+          return;
+        }
+        const batch = parseSampleBatchBinary(buf);
+        for (const s of batch) {
+          this.sampleCache.set(s.index, s);
+        }
+        while (this.sampleCache.size > this.maxCachedSamples) {
+          const oldest = this.sampleCache.keys().next().value;
+          if (oldest === undefined) {
+            break;
+          }
+          this.sampleCache.delete(oldest);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        this.prefetchInFlight = false;
+      });
+  }
+
   private renderCurrentFrame(isStatic: boolean): void {
     if (!this.activeFrame || this.disposed) {
       return;
     }
-    const framePtsUs = Math.max(
+    const renderTimeUs = Math.max(
       0,
-      Math.min(
-        this.index.duration_us,
-        Number.isFinite(this.activeFrame.timestamp)
-          ? this.activeFrame.timestamp
-          : this.currentTimeUs,
-      ),
+      Math.min(this.index.duration_us, this.currentTimeUs),
     );
-    const params = this.getCompositorParams?.(framePtsUs) ?? {};
+    const params = this.getCompositorParams?.(renderTimeUs) ?? {};
     this.renderer.renderVideoFrame(
       this.activeFrame,
       Math.max(1, this.canvas.width),
@@ -350,10 +490,33 @@ export class WebCodecsPreviewController {
     if (this.disposed) {
       return;
     }
-    this.currentTimeUs = Math.max(
+    const clamped = Math.max(
       0,
       Math.min(this.index.duration_us, Math.round(targetUs)),
     );
+    this.currentTimeUs = clamped;
+    if (this.playing) {
+      this.playStartTimeUs = clamped;
+      this.playStartPerfMs = performance.now();
+      const targetIdx = findSampleIndexAtTime(this.index.samples, clamped);
+      if (targetIdx >= 0) {
+        const cached = this.frameCache.get(targetIdx);
+        if (cached) {
+          this.activeFrame = cached;
+          this.renderCurrentFrame(false);
+        }
+        if (
+          targetIdx < this.lastFedIndex - this.maxCacheFrames ||
+          targetIdx > this.lastFedIndex + this.decodeLookahead
+        ) {
+          this.decoderNeedsKeyframe = true;
+          this.lastFedIndex = -1;
+        }
+        void this.pumpPlaybackDecode(targetIdx);
+      }
+      return;
+    }
+
     if (this.busy) {
       this.queuedSeekUs = this.currentTimeUs;
       return;
@@ -362,10 +525,115 @@ export class WebCodecsPreviewController {
     this.busy = true;
     try {
       let nextUs: number | null = this.currentTimeUs;
-      while (nextUs !== null && !this.disposed) {
+      while (nextUs !== null && !this.disposed && !this.playing) {
         this.queuedSeekUs = null;
-        await this.decodeAndRenderAt(nextUs, !this.playing);
+        await this.decodeAndRenderAt(nextUs, true);
         nextUs = this.queuedSeekUs;
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async pumpPlaybackDecode(targetIdx: number): Promise<void> {
+    if (this.disposed || !this.playing || !this.decoder || targetIdx < 0) {
+      return;
+    }
+    if (this.busy) {
+      this.queuedPlaybackIdx = targetIdx;
+      return;
+    }
+
+    this.busy = true;
+    this.staticSeekActive = false;
+    try {
+      let curTarget: number | null = targetIdx;
+      while (
+        curTarget !== null &&
+        this.playing &&
+        !this.disposed &&
+        this.decoder &&
+        this.decoder.state === "configured"
+      ) {
+        this.queuedPlaybackIdx = null;
+        const clampedTarget = Math.min(
+          this.index.samples.length - 1,
+          Math.max(0, curTarget),
+        );
+        const feedEnd = Math.min(
+          this.index.samples.length - 1,
+          clampedTarget + this.decodeLookahead,
+        );
+
+        let feedStart = -1;
+        if (
+          this.decoderNeedsKeyframe ||
+          this.lastFedIndex < 0 ||
+          clampedTarget < this.lastFedIndex - this.maxCacheFrames
+        ) {
+          feedStart = this.index.samples[clampedTarget].keyframe_index;
+        } else if (clampedTarget > this.lastFedIndex) {
+          const targetKf = this.index.samples[clampedTarget].keyframe_index;
+          feedStart =
+            targetKf > this.lastFedIndex + 1 ? targetKf : this.lastFedIndex + 1;
+        } else if (
+          this.lastFedIndex < feedEnd &&
+          this.decoder.decodeQueueSize < this.maxDecodeQueueSize
+        ) {
+          feedStart = this.lastFedIndex + 1;
+        }
+
+        if (feedStart >= 0 && feedStart <= feedEnd) {
+          const chunks = await this.fetchSamplesIntoCache(feedStart, feedEnd);
+          if (
+            !this.playing ||
+            this.disposed ||
+            !this.decoder ||
+            this.decoder.state !== "configured"
+          ) {
+            break;
+          }
+          let fedAnyKeyframe = false;
+          for (const sample of chunks) {
+            if (this.decoder.state !== "configured") {
+              break;
+            }
+            if (
+              sample.index > clampedTarget &&
+              this.decoder.decodeQueueSize >= this.maxDecodeQueueSize
+            ) {
+              break;
+            }
+            if (sample.isKeyframe) {
+              fedAnyKeyframe = true;
+            }
+            this.decoder.decode(
+              new EncodedVideoChunk({
+                type: sample.isKeyframe ? "key" : "delta",
+                timestamp: sample.ptsUs,
+                duration: sample.durationUs,
+                data: sample.data,
+              }),
+            );
+            this.lastFedIndex = sample.index;
+          }
+          if (fedAnyKeyframe || !this.decoderNeedsKeyframe) {
+            this.decoderNeedsKeyframe = false;
+          }
+          this.maybePrefetchSamples(this.lastFedIndex);
+        }
+
+        if (
+          clampedTarget >= this.index.samples.length - 1 &&
+          !this.frameCache.has(clampedTarget) &&
+          this.decoder.state === "configured"
+        ) {
+          await this.decoder.flush();
+          this.decoderNeedsKeyframe = true;
+          this.lastFedIndex = -1;
+        }
+
+        curTarget = this.queuedPlaybackIdx;
       }
     } finally {
       this.busy = false;
@@ -399,45 +667,10 @@ export class WebCodecsPreviewController {
       return;
     }
 
-    const chunks: Array<BinaryBatchSample> = [];
-    let cursor = plan.startIndex;
-    while (cursor <= plan.endIndex) {
-      const cachedSample = this.sampleCache.get(cursor);
-      if (cachedSample) {
-        chunks.push(cachedSample);
-        cursor += 1;
-        continue;
-      }
-      const fetchCount = Math.min(64, this.index.samples.length - cursor);
-      if (fetchCount <= 0) {
-        break;
-      }
-      const url = `${this.index.samples_base_url}?start=${cursor}&count=${fetchCount}`;
-      const resp = await fetch(url);
-      if (!resp.ok) {
-        return;
-      }
-      const batch = parseSampleBatchBinary(await resp.arrayBuffer());
-      if (batch.length === 0) {
-        break;
-      }
-      for (const s of batch) {
-        this.sampleCache.set(s.index, s);
-      }
-      while (this.sampleCache.size > this.maxCachedSamples) {
-        const oldest = this.sampleCache.keys().next().value;
-        if (oldest === undefined) {
-          break;
-        }
-        this.sampleCache.delete(oldest);
-      }
-      for (const s of batch) {
-        if (s.index >= cursor && s.index <= plan.endIndex) {
-          chunks.push(s);
-        }
-      }
-      cursor = Math.min(plan.endIndex + 1, cursor + batch.length);
-    }
+    const chunks = await this.fetchSamplesIntoCache(
+      plan.startIndex,
+      plan.endIndex,
+    );
     if (
       chunks.length === 0 ||
       this.disposed ||
@@ -447,6 +680,7 @@ export class WebCodecsPreviewController {
       return;
     }
 
+    this.staticSeekActive = isStatic;
     const targetSample = this.index.samples[targetIdx];
     this.pendingTargetPtsUs = targetSample.pts_us;
 
@@ -470,6 +704,7 @@ export class WebCodecsPreviewController {
           data: sample.data,
         }),
       );
+      this.lastFedIndex = sample.index;
     }
 
     if (decodedAnyKeyframe || !this.decoderNeedsKeyframe) {
@@ -477,10 +712,11 @@ export class WebCodecsPreviewController {
     }
 
     let decoded: VideoFrame | null;
-    if (isStatic || plan.kind === "seek") {
+    if (isStatic) {
       if (this.decoder.state === "configured") {
         await this.decoder.flush();
         this.decoderNeedsKeyframe = true;
+        this.lastFedIndex = -1;
       }
       decoded = await Promise.race([
         framePromise,
@@ -495,16 +731,6 @@ export class WebCodecsPreviewController {
           setTimeout(() => r(null), 120);
         }),
       ]);
-      if (!decoded && this.decoder.state === "configured") {
-        await this.decoder.flush();
-        this.decoderNeedsKeyframe = true;
-        decoded = await Promise.race([
-          framePromise,
-          new Promise<null>((r) => {
-            setTimeout(() => r(null), 1500);
-          }),
-        ]);
-      }
     }
 
     this.lastDecodedIndex = targetIdx;
@@ -596,8 +822,17 @@ export class WebCodecsPreviewController {
         return;
       }
 
+      this.currentTimeUs = rawUs;
+      const targetIdx = findSampleIndexAtTime(this.index.samples, rawUs);
+      if (targetIdx >= 0) {
+        const best = this.pickBestCachedFrame(targetIdx);
+        if (best) {
+          this.activeFrame = best;
+        }
+        this.renderCurrentFrame(false);
+        void this.pumpPlaybackDecode(targetIdx);
+      }
       this.onTimeUpdate?.(rawUs);
-      void this.seekToUs(rawUs);
       this.playRafId = requestAnimationFrame(tick);
     };
     this.playRafId = requestAnimationFrame(tick);

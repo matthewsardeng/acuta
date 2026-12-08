@@ -368,6 +368,106 @@ export function ContextualInspector(props: ContextualInspectorProps) {
                         />
                       </label>
                     </div>
+                    <div class="inspector-field-grid">
+                      <label class="inspector-field">
+                        <span>Default Ease In</span>
+                        <select
+                          value={p().zoom.auto.ease_in.curve}
+                          onChange={(e) =>
+                            props.onApplyAutoZoom(
+                              {
+                                ease_in: {
+                                  ...p().zoom.auto.ease_in,
+                                  curve: e.currentTarget.value as EasingCurve,
+                                },
+                              },
+                              "Auto-zoom ease-in curve",
+                            )
+                          }
+                        >
+                          <option value="ease_in_out">Ease In-Out</option>
+                          <option value="spring">Spring</option>
+                          <option value="cubic_out">Cubic Out</option>
+                          <option value="ease_in">Ease In</option>
+                          <option value="ease_out">Ease Out</option>
+                          <option value="linear">Linear</option>
+                        </select>
+                      </label>
+                      <label class="inspector-field">
+                        <span>In (ms)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={2000}
+                          step={25}
+                          value={p().zoom.auto.ease_in.duration_ms}
+                          onInput={(e) =>
+                            props.onApplyAutoZoom(
+                              {
+                                ease_in: {
+                                  ...p().zoom.auto.ease_in,
+                                  duration_ms: Math.max(
+                                    0,
+                                    Number(e.currentTarget.value) || 0,
+                                  ),
+                                },
+                              },
+                              "Auto-zoom ease-in speed",
+                              "zoom.auto.ease_in_ms",
+                            )
+                          }
+                        />
+                      </label>
+                      <label class="inspector-field">
+                        <span>Default Ease Out</span>
+                        <select
+                          value={p().zoom.auto.ease_out.curve}
+                          onChange={(e) =>
+                            props.onApplyAutoZoom(
+                              {
+                                ease_out: {
+                                  ...p().zoom.auto.ease_out,
+                                  curve: e.currentTarget.value as EasingCurve,
+                                },
+                              },
+                              "Auto-zoom ease-out curve",
+                            )
+                          }
+                        >
+                          <option value="ease_in_out">Ease In-Out</option>
+                          <option value="spring">Spring</option>
+                          <option value="cubic_out">Cubic Out</option>
+                          <option value="ease_in">Ease In</option>
+                          <option value="ease_out">Ease Out</option>
+                          <option value="linear">Linear</option>
+                        </select>
+                      </label>
+                      <label class="inspector-field">
+                        <span>Out (ms)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={2000}
+                          step={25}
+                          value={p().zoom.auto.ease_out.duration_ms}
+                          onInput={(e) =>
+                            props.onApplyAutoZoom(
+                              {
+                                ease_out: {
+                                  ...p().zoom.auto.ease_out,
+                                  duration_ms: Math.max(
+                                    0,
+                                    Number(e.currentTarget.value) || 0,
+                                  ),
+                                },
+                              },
+                              "Auto-zoom ease-out speed",
+                              "zoom.auto.ease_out_ms",
+                            )
+                          }
+                        />
+                      </label>
+                    </div>
                     <button
                       type="button"
                       class="bar-chip"

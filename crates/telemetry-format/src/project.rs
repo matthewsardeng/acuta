@@ -133,7 +133,7 @@ pub struct ZoomEase {
 impl Default for ZoomEase {
     fn default() -> Self {
         Self {
-            duration_ms: 350,
+            duration_ms: 550,
             curve: EasingCurve::EaseInOut,
         }
     }
@@ -156,7 +156,7 @@ pub struct AutoZoomSettings {
 impl Default for AutoZoomSettings {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             triggers: AutoZoomTriggers::default(),
             scale: 1.5,
             hold_ms: 1_200,
