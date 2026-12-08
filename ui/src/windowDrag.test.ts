@@ -54,4 +54,46 @@ describe("handleBarPointerDownForDrag", () => {
     );
     expect(startDragging).not.toHaveBeenCalled();
   });
+
+  it("cleans up drag listeners on window blur", () => {
+    const bus = new EventTarget();
+    const startDragging = vi.fn();
+    handleBarPointerDownForDrag(
+      { button: 0, clientX: 100, clientY: 50, target: null },
+      { startDragging, eventTarget: bus },
+    );
+    bus.dispatchEvent(new Event("blur"));
+    bus.dispatchEvent(
+      makePointerEvent("pointermove", { clientX: 140, clientY: 50 }),
+    );
+    expect(startDragging).not.toHaveBeenCalled();
+  });
+
+  it("falls back to pointer-delta moveBy when native drag reports false", async () => {
+    const bus = new EventTarget();
+    const startDragging = vi.fn().mockResolvedValue(false);
+    const moveBy = vi.fn();
+    handleBarPointerDownForDrag(
+      { button: 0, clientX: 100, clientY: 50, target: null },
+      { startDragging, moveBy, eventTarget: bus },
+    );
+    bus.dispatchEvent(
+      makePointerEvent("pointermove", { clientX: 120, clientY: 60 }),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(startDragging).toHaveBeenCalledTimes(1);
+    expect(moveBy).toHaveBeenCalledWith(20, 10);
+
+    bus.dispatchEvent(
+      makePointerEvent("pointermove", { clientX: 135, clientY: 65 }),
+    );
+    expect(moveBy).toHaveBeenCalledWith(15, 5);
+
+    bus.dispatchEvent(new Event("pointerup"));
+    bus.dispatchEvent(
+      makePointerEvent("pointermove", { clientX: 160, clientY: 80 }),
+    );
+    expect(moveBy).toHaveBeenCalledTimes(2);
+  });
 });

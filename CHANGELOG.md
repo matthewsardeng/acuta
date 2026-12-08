@@ -4,6 +4,15 @@ All notable changes to **Acuta** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.3] - 2026-12-08
+
+Critical Editor playback, recording-switch, and Capture Bar window-dragging bug-fix release.
+
+### Fixed
+- **Frozen Editor Playback on Hardware HEVC Recordings:** Fixed Windows D3D11 / Media Foundation hardware `VideoDecoder` surface-pool starvation in `WebCodecsPreviewController` (which previously deadlocked after ~10 frames while the cursor kept moving). Bounded cached live `VideoFrame`s to 3 (`decodeLookahead = 2`, `maxDecodeQueueSize = 4`), pruned and closed passed frames on every tick, prevented closing an in-use `activeFrame`, added automatic `VideoDecoder` error recovery, fixed false cache hits on evicted frames, drained queued paused seeks after `pause()`, and guarded `WebGpuPreviewRenderer` against closed frames.
+- **Black Screen When Switching Saved Recordings:** Recreated `WebGpuPreviewRenderer` whenever SolidJS remounts the preview `<canvas>` on recording switches instead of rendering into the detached previous canvas context. Added async `loadGeneration` guards to prevent rapid-switch races, cleared stale baked motion tracks immediately on switch, scaled non-16:9 preview canvases proportionally, and refreshed the Editor and Telemetry Viewer recording lists automatically on `recorder://recording-completed`.
+- **Stuck / Undraggable Capture Bar After Opening from Editor:** Bypassed `tao`'s Win32 `drag_window()` latch and WebView2 cross-process `WM_NCLBUTTONDOWN` capture conflicts by removing `data-tauri-drag-region` from the Capture Bar and Recording Pill and implementing explicit cursor-tracked dragging (`start_window_drag` via `GetCursorPos` + `set_position`, respecting `SM_SWAPBUTTON`) with a pointer-delta `move_window_by` fallback and reliable `always_on_top` + focus restoration in `show_and_focus_window`.
+
 ## [1.0.2] - 2026-12-08
 
 Editor performance, smooth zoom easing, and independent window lifecycle release.

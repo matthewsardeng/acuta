@@ -164,16 +164,16 @@ export function RecordingPill(props: RecordingPillProps) {
   const diagnostics = () => effectiveStatus().diagnostics;
 
   return (
-    <div class="pill-shell" data-tauri-drag-region>
+    <div
+      class="pill-shell"
+      onPointerDown={(ev) => handleBarPointerDownForDrag(ev)}
+    >
       <section
         class="capture-bar glass-surface"
         aria-label="Recording controls"
-        data-tauri-drag-region
-        onPointerDown={(ev) => handleBarPointerDownForDrag(ev)}
       >
         <span
           class="bar-drag-grip"
-          data-tauri-drag-region
           title="Drag to move recording controls"
           aria-hidden="true"
         >
@@ -192,12 +192,7 @@ export function RecordingPill(props: RecordingPillProps) {
             <circle cx="7" cy="12.5" r="1.2" />
           </svg>
         </span>
-        <span
-          class="pill-timer tabular-nums"
-          role="timer"
-          aria-live="off"
-          data-tauri-drag-region
-        >
+        <span class="pill-timer tabular-nums" role="timer" aria-live="off">
           <span
             class={
               isPaused()
@@ -264,7 +259,6 @@ export function RecordingPill(props: RecordingPillProps) {
         <aside
           class="debug-stats glass-surface tabular-nums"
           aria-label="Live recording diagnostics"
-          data-tauri-drag-region
         >
           <Show
             when={diagnostics()}

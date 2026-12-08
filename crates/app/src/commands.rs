@@ -14,11 +14,11 @@ use crate::session::{
     CompletedRecording, RecordingStatusPayload, StartRecordingRequest, StartTargetRequest,
 };
 use crate::windows::{
-    apply_capture_exclusion, clamp_capture_window_height, finish_region_selection,
-    handle_capture_bar_close, layout_recording_pill, open_editor_window_blocking,
-    open_region_overlay_blocking, open_telemetry_debug_viewer_blocking, restore_main_window,
-    VibrancyMode, CAPTURE_WINDOW_WIDTH, MAIN_WINDOW_LABEL, RECORDING_PILL_LABEL,
-    REGION_OVERLAY_LABEL,
+    apply_capture_exclusion, begin_native_window_drag, clamp_capture_window_height,
+    finish_region_selection, handle_capture_bar_close, layout_recording_pill, move_window_by_delta,
+    open_editor_window_blocking, open_region_overlay_blocking,
+    open_telemetry_debug_viewer_blocking, restore_main_window, VibrancyMode, CAPTURE_WINDOW_WIDTH,
+    MAIN_WINDOW_LABEL, RECORDING_PILL_LABEL, REGION_OVERLAY_LABEL,
 };
 use capture_win::{
     enumerate_audio_devices, enumerate_displays, enumerate_windows, inspect_window_availability,
@@ -76,6 +76,16 @@ pub(crate) fn close_capture_window(app: AppHandle) {
 #[tauri::command]
 pub(crate) fn show_capture_bar(app: AppHandle) {
     restore_main_window(&app);
+}
+
+#[tauri::command]
+pub(crate) fn start_window_drag(window: WebviewWindow) -> Result<bool, String> {
+    begin_native_window_drag(&window)
+}
+
+#[tauri::command]
+pub(crate) fn move_window_by(window: WebviewWindow, dx: f64, dy: f64) -> Result<(), String> {
+    move_window_by_delta(&window, dx, dy)
 }
 
 #[tauri::command]

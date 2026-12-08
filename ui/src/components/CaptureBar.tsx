@@ -306,12 +306,10 @@ export function CaptureBar() {
           <section
             class="capture-bar glass-surface"
             aria-label="Capture bar"
-            data-tauri-drag-region
             onPointerDown={(ev) => handleBarPointerDownForDrag(ev)}
           >
             <span
               class="bar-drag-grip"
-              data-tauri-drag-region
               title="Drag to move Acuta"
               aria-hidden="true"
             >
@@ -398,11 +396,7 @@ export function CaptureBar() {
               </button>
             </fieldset>
 
-            <span
-              class="capture-bar__divider"
-              data-tauri-drag-region
-              aria-hidden="true"
-            />
+            <span class="capture-bar__divider" aria-hidden="true" />
 
             <fieldset class="capture-bar__group" aria-label="Audio sources">
               <AudioSplitControl
@@ -458,11 +452,7 @@ export function CaptureBar() {
               />
             </fieldset>
 
-            <span
-              class="capture-bar__divider"
-              data-tauri-drag-region
-              aria-hidden="true"
-            />
+            <span class="capture-bar__divider" aria-hidden="true" />
 
             <button
               ref={fpsBtnRef}
@@ -506,11 +496,7 @@ export function CaptureBar() {
               </span>
             </button>
 
-            <span
-              class="capture-bar__divider"
-              data-tauri-drag-region
-              aria-hidden="true"
-            />
+            <span class="capture-bar__divider" aria-hidden="true" />
 
             <fieldset class="capture-bar__group" aria-label="Window controls">
               <button
@@ -637,7 +623,10 @@ export function CaptureBar() {
             }
           />
 
-          <p class="shell__meta tabular-nums" data-tauri-drag-region>
+          <p
+            class="shell__meta tabular-nums"
+            onPointerDown={(ev) => handleBarPointerDownForDrag(ev)}
+          >
             {session.activeDimensions().width} &times;{" "}
             {session.activeDimensions().height} &middot;{" "}
             {formatLosslessZoom(

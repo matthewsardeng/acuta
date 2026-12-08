@@ -1006,12 +1006,21 @@ export class WebGpuPreviewRenderer {
     return this.rcasTex;
   }
 
+  resetUploadedFrame(): void {
+    this.lastUploadedFrame = null;
+    this.lastUploadedTimestamp = null;
+    this.generatedMipCount = 0;
+  }
+
   renderVideoFrame(
     frame: VideoFrame,
     outWidth: number,
     outHeight: number,
     params: CompositorFrameParams = {},
   ): void {
+    if (frame.codedWidth === 0 || frame.codedHeight === 0) {
+      return;
+    }
     const srcW = Math.max(1, frame.displayWidth || frame.codedWidth);
     const srcH = Math.max(1, frame.displayHeight || frame.codedHeight);
     this.ensureWorkingTexture(srcW, srcH);

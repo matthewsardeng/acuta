@@ -319,7 +319,7 @@ export function TelemetryDebugViewer() {
     const initialFolder = params.get("folder");
     void refreshRecordingsList(initialFolder);
 
-    let unlisten: (() => void) | undefined;
+    const unlisteners: Array<() => void> = [];
     if (tauri) {
       void listenEvent<string>(
         "recorder://debug-viewer-open-folder",
@@ -330,7 +330,15 @@ export function TelemetryDebugViewer() {
           void loadFolder(path);
         },
       ).then((fn) => {
-        unlisten = fn;
+        unlisteners.push(fn);
+      });
+
+      void listenEvent("recorder://recording-completed", () => {
+        void invokeCommand<Array<RecordingFolderSummary>>("list_recordings")
+          .then((list) => setRecordings(list))
+          .catch(() => {});
+      }).then((fn) => {
+        unlisteners.push(fn);
       });
     }
 
@@ -371,7 +379,9 @@ export function TelemetryDebugViewer() {
     onCleanup(() => {
       stopLoops();
       observer?.disconnect();
-      unlisten?.();
+      for (const fn of unlisteners) {
+        fn();
+      }
       window.removeEventListener("keydown", onKeyDown);
     });
   });

@@ -6,6 +6,7 @@ use capture_win::{
     DISPLAY_AFFINITY_EXCLUDE_FROM_CAPTURE,
 };
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
@@ -92,9 +93,133 @@ pub(crate) fn apply_capture_exclusion(_window: &WebviewWindow) -> Result<(), Str
     Ok(())
 }
 
+static DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+struct DragActiveGuard;
+
+impl Drop for DragActiveGuard {
+    fn drop(&mut self) {
+        DRAG_ACTIVE.store(false, Ordering::Release);
+    }
+}
+
+pub fn compute_drag_window_position(
+    cursor_x: i32,
+    cursor_y: i32,
+    offset_x: i32,
+    offset_y: i32,
+) -> (i32, i32) {
+    (
+        cursor_x.saturating_sub(offset_x),
+        cursor_y.saturating_sub(offset_y),
+    )
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn begin_native_window_drag(window: &WebviewWindow) -> Result<bool, String> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetSystemMetrics, SM_SWAPBUTTON};
+
+    let primary_vk = unsafe {
+        if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
+            i32::from(VK_RBUTTON.0)
+        } else {
+            i32::from(VK_LBUTTON.0)
+        }
+    };
+    let is_pressed = move || (unsafe { GetAsyncKeyState(primary_vk) } as u16 & 0x8000) != 0;
+    if !is_pressed() {
+        return Ok(false);
+    }
+
+    if DRAG_ACTIVE
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Ok(true);
+    }
+    let guard = DragActiveGuard;
+
+    let mut start_pt = POINT::default();
+    unsafe { GetCursorPos(&mut start_pt) }
+        .map_err(|e| format!("failed to read cursor position: {e}"))?;
+    let start_pos = window
+        .outer_position()
+        .map_err(|e| format!("failed to read window outer position: {e}"))?;
+    let offset_x = start_pt.x.saturating_sub(start_pos.x);
+    let offset_y = start_pt.y.saturating_sub(start_pos.y);
+
+    let _ = window.set_focus();
+    let win = window.clone();
+    std::thread::Builder::new()
+        .name("acuta-window-drag".to_string())
+        .spawn(move || {
+            let _guard = guard;
+            let mut last_x = start_pt.x;
+            let mut last_y = start_pt.y;
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(4));
+                if !is_pressed() || !win.is_visible().unwrap_or(false) || win.hwnd().is_err() {
+                    break;
+                }
+                let mut pt = POINT::default();
+                if unsafe { GetCursorPos(&mut pt) }.is_err() {
+                    break;
+                }
+                if pt.x != last_x || pt.y != last_y {
+                    last_x = pt.x;
+                    last_y = pt.y;
+                    let (nx, ny) = compute_drag_window_position(pt.x, pt.y, offset_x, offset_y);
+                    let _ = win.set_position(PhysicalPosition::new(nx, ny));
+                }
+            }
+        })
+        .map_err(|e| format!("failed to spawn window drag thread: {e}"))?;
+
+    Ok(true)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn begin_native_window_drag(window: &WebviewWindow) -> Result<bool, String> {
+    window
+        .start_dragging()
+        .map_err(|e| format!("failed to start window drag: {e}"))?;
+    Ok(true)
+}
+
+pub(crate) fn move_window_by_delta(
+    window: &WebviewWindow,
+    dx_logical: f64,
+    dy_logical: f64,
+) -> Result<(), String> {
+    if !dx_logical.is_finite() || !dy_logical.is_finite() {
+        return Ok(());
+    }
+    let pos = window
+        .outer_position()
+        .map_err(|e| format!("failed to read window position: {e}"))?;
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let dx_px = (dx_logical * scale).round() as i32;
+    let dy_px = (dy_logical * scale).round() as i32;
+    if dx_px == 0 && dy_px == 0 {
+        return Ok(());
+    }
+    window
+        .set_position(PhysicalPosition::new(
+            pos.x.saturating_add(dx_px),
+            pos.y.saturating_add(dy_px),
+        ))
+        .map_err(|e| format!("failed to move window: {e}"))
+}
+
 pub(crate) fn show_and_focus_window(window: &WebviewWindow) {
-    let _ = window.show();
     let _ = window.unminimize();
+    let _ = window.show();
+    #[cfg(target_os = "windows")]
+    if window.label() == MAIN_WINDOW_LABEL {
+        let _ = window.set_always_on_top(true);
+    }
     let _ = window.set_focus();
 }
 
@@ -462,5 +587,14 @@ mod tests {
         assert!(!should_exit_when_window_closes(false, true, false));
         assert!(!should_exit_when_window_closes(false, false, true));
         assert!(!should_exit_when_window_closes(true, true, true));
+    }
+
+    #[test]
+    fn compute_drag_window_position_handles_positive_and_negative_monitors() {
+        assert_eq!(compute_drag_window_position(654, 524, 25, 30), (629, 494));
+        assert_eq!(
+            compute_drag_window_position(-1200, -180, 40, 20),
+            (-1240, -200)
+        );
     }
 }

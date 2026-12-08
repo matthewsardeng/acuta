@@ -61,6 +61,10 @@
   color: var(--text-primary);
 }
 
+.bar-drag-grip svg {
+  pointer-events: none;
+}
+
 .capture-bar__group {
   display: inline-flex;
   align-items: center;

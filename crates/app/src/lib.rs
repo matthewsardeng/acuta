@@ -122,6 +122,8 @@ pub fn run() {
             commands::minimize_capture_window,
             commands::close_capture_window,
             commands::show_capture_bar,
+            commands::start_window_drag,
+            commands::move_window_by,
             commands::quit_app,
             commands::list_capture_sources,
             commands::get_encoder_profile,

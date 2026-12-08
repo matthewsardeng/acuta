@@ -155,6 +155,7 @@ export function EditorShell() {
   >({});
   const [cursorAtlasReady, setCursorAtlasReady] = createSignal(false);
   const [bgImageReadyTick, setBgImageReadyTick] = createSignal(0);
+  const [gpuRendererTick, setGpuRendererTick] = createSignal(0);
   const [bakedTracks, setBakedTracks] = createSignal<BakedMotionTracks | null>(
     null,
   );
@@ -176,7 +177,9 @@ export function EditorShell() {
   let videoRef: HTMLVideoElement | undefined;
   let webgpuCanvasRef: HTMLCanvasElement | undefined;
   let gpuRenderer: WebGpuPreviewRenderer | null = null;
+  let gpuRendererCanvas: HTMLCanvasElement | null = null;
   let previewController: WebCodecsPreviewController | null = null;
+  let loadGeneration = 0;
   let syntheticPlayRafId: number | null = null;
   let html5PlayRafId: number | null = null;
   let syntheticLastPerfMs = 0;
@@ -434,16 +437,25 @@ export function EditorShell() {
     }
   };
 
+  const disposeGpuRenderer = () => {
+    gpuRenderer?.destroy();
+    gpuRenderer = null;
+    gpuRendererCanvas = null;
+    loadedBgImageUrl = null;
+  };
+
   const disposePreviewEngine = () => {
     stopSyntheticPlayback();
     previewController?.dispose();
     previewController = null;
     audioEngine.pause();
+    disposeGpuRenderer();
   };
 
   const attachWebCodecsPipeline = async (
     recordingFolder: string,
     preferProxy: boolean,
+    gen: number,
   ) => {
     disposePreviewEngine();
     setUseWebGpuCanvas(false);
@@ -462,6 +474,9 @@ export function EditorShell() {
           useProxy: preferProxy,
         },
       );
+      if (gen !== loadGeneration) {
+        return;
+      }
       const support = await checkWebCodecsSupport(
         {
           codec: idx.codec,
@@ -471,10 +486,13 @@ export function EditorShell() {
         },
         !preferProxy && forceProxyMode,
       );
+      if (gen !== loadGeneration) {
+        return;
+      }
 
       if (!support.supported && support.needsProxy && !preferProxy) {
         if (idx.proxy_status.state === "ready") {
-          await attachWebCodecsPipeline(recordingFolder, true);
+          await attachWebCodecsPipeline(recordingFolder, true, gen);
           return;
         }
         setProxyNotice(
@@ -485,8 +503,11 @@ export function EditorShell() {
           "ensure_preview_proxy",
           { recordingFolder },
         );
+        if (gen !== loadGeneration) {
+          return;
+        }
         if (status.state === "ready") {
-          await attachWebCodecsPipeline(recordingFolder, true);
+          await attachWebCodecsPipeline(recordingFolder, true, gen);
         }
         return;
       }
@@ -498,17 +519,38 @@ export function EditorShell() {
 
       setUseWebGpuCanvas(true);
       await Promise.resolve();
+      if (gen !== loadGeneration) {
+        return;
+      }
       const canvas = webgpuCanvasRef;
       if (!canvas) {
         return;
       }
-      canvas.width = Math.max(1, Math.min(idx.width, 1920));
-      canvas.height = Math.max(1, Math.min(idx.height, 1080));
+      const fit = Math.min(
+        1,
+        1920 / Math.max(1, idx.width),
+        1080 / Math.max(1, idx.height),
+      );
+      canvas.width = Math.max(1, Math.round(idx.width * fit));
+      canvas.height = Math.max(1, Math.round(idx.height * fit));
 
-      if (!gpuRenderer) {
-        gpuRenderer = await WebGpuPreviewRenderer.create(canvas);
+      if (!gpuRenderer || gpuRendererCanvas !== canvas) {
+        disposeGpuRenderer();
+        const created = await WebGpuPreviewRenderer.create(canvas);
+        if (gen !== loadGeneration) {
+          created.destroy();
+          return;
+        }
+        gpuRenderer = created;
+        gpuRendererCanvas = canvas;
+        setGpuRendererTick((n) => n + 1);
+      } else {
+        gpuRenderer.resetUploadedFrame();
       }
       await audioEngine.loadTracks(idx.audio_tracks, project()?.audio ?? null);
+      if (gen !== loadGeneration) {
+        return;
+      }
 
       const ctrl = new WebCodecsPreviewController(
         idx,
@@ -645,6 +687,10 @@ export function EditorShell() {
         (playing) => setIsPlaying(playing),
       );
       await ctrl.init(support.hardware ? "prefer-hardware" : "prefer-software");
+      if (gen !== loadGeneration) {
+        ctrl.dispose();
+        return;
+      }
       previewController = ctrl;
       setPipelineBadge(
         idx.is_proxy
@@ -653,24 +699,37 @@ export function EditorShell() {
       );
       await ctrl.seekToUs(0);
     } catch {
+      if (gen !== loadGeneration) {
+        return;
+      }
+      disposeGpuRenderer();
       setUseWebGpuCanvas(false);
       setPipelineBadge("HTML5 Fallback");
     }
   };
 
   const loadRecordingProject = async (recordingFolder: string) => {
+    const gen = ++loadGeneration;
     await autosaver.flushNow();
+    if (gen !== loadGeneration) {
+      return;
+    }
     disposePreviewEngine();
     setLoading(true);
     setErrorMsg(null);
     setIsPlaying(false);
     setCurrentTimeUs(0);
+    lastFullBakeKey = "";
+    setBakedTracks(null);
 
     try {
       const ws = await invokeCommand<EditorProjectWorkspace>(
         "load_editor_project",
         { recordingFolder },
       );
+      if (gen !== loadGeneration) {
+        return;
+      }
       history.reset();
       history.markSaved();
       setWorkspace(ws);
@@ -688,18 +747,25 @@ export function EditorShell() {
           { folder: ws.recording_folder },
         )
           .then((session) => {
-            if (workspace()?.recording_folder === ws.recording_folder) {
+            if (
+              gen === loadGeneration &&
+              workspace()?.recording_folder === ws.recording_folder
+            ) {
               setTelemetryTimeline(session.timeline ?? null);
               setCursorBitmapUrls(session.cursor_bitmap_urls ?? {});
             }
           })
           .catch(() => {});
       }
-      await attachWebCodecsPipeline(ws.recording_folder, false);
+      await attachWebCodecsPipeline(ws.recording_folder, false, gen);
     } catch (error) {
-      setErrorMsg(String(error));
+      if (gen === loadGeneration) {
+        setErrorMsg(String(error));
+      }
     } finally {
-      setLoading(false);
+      if (gen === loadGeneration) {
+        setLoading(false);
+      }
     }
   };
 
@@ -1289,6 +1355,7 @@ export function EditorShell() {
   });
 
   createEffect(() => {
+    void gpuRendererTick();
     const bg = project()?.frame.background;
     if (!gpuRenderer) {
       return;
@@ -1402,10 +1469,17 @@ export function EditorShell() {
         }
         if (ev.status.state === "ready") {
           setProxyNotice(null);
-          void attachWebCodecsPipeline(ws.recording_folder, true);
+          const gen = ++loadGeneration;
+          void attachWebCodecsPipeline(ws.recording_folder, true, gen);
         } else if (ev.status.state === "failed") {
           setProxyNotice(`Preview proxy failed: ${ev.status.error}`);
         }
+      }).then((fn) => unlisteners.push(fn));
+
+      void listenEvent("recorder://recording-completed", () => {
+        void invokeCommand<Array<RecordingFolderSummary>>("list_recordings")
+          .then((list) => setRecordings(list))
+          .catch(() => {});
       }).then((fn) => unlisteners.push(fn));
 
       void listenEvent<ExportJobStatus>("recorder://export-status", (ev) => {
@@ -1478,8 +1552,6 @@ export function EditorShell() {
       autosaver.cancel();
       stopSyntheticExport();
       disposePreviewEngine();
-      gpuRenderer?.destroy();
-      gpuRenderer = null;
       audioEngine.dispose();
       motionClient.dispose();
       if (autoZoomWasmPromise) {
