@@ -4,6 +4,19 @@
 **Official Name:** Acuta  
 **License:** GPL-3.0
 
+## How Acuta Works (Quick Overview)
+
+If you just want the simple picture of how Acuta stays fast and sharp, it works in four steps:
+
+1. **Capture:** Records your full-resolution screen directly from your graphics card, along with separate system sound and microphone tracks.
+2. **Mouse Tracking:** Records where your mouse moves and clicks (never what you type) in a tiny sidecar file next to the video.
+3. **Editing:** Never touches your original recording. Trims, cuts, smooth cursor movement, zoom moments, backgrounds, and mic noise removal are saved in a lightweight project file and previewed live on your GPU.
+4. **Export:** Renders your final video directly from the original full-resolution recording in one pass, so zoomed-in text stays crisp instead of looking stretched or blurry.
+
+---
+
+*The rest of this document is the technical engineering reference for contributors.*
+
 Acuta is a Windows-first, lightweight, high-refresh-rate desktop screen recorder and non-destructive video editor built on Tauri 2 and Rust. It captures full-resolution variable-frame-rate screen footage alongside high-frequency input and focus telemetry, renders smooth spring-driven cursor and camera motion identically in a WebGPU preview and a native `wgpu` export pipeline, and guarantees sharp, no-blur zoomed exports directly from native source pixels.
 
 ## Table of Contents

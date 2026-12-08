@@ -1,31 +1,45 @@
 <p align="center">
-  <img src="./docs/media/acuta-banner.png" alt="Acuta: Lightweight, high-FPS Windows screen recorder and non-destructive video editor with no-blur zoom" width="100%" />
+  <img src="./docs/media/acuta-banner.png" alt="Acuta: Free Windows screen recorder and video editor with crisp zoom, smooth mouse cursor, and clean audio" width="100%" />
 </p>
 
 ## Demo
 
-https://github.com/user-attachments/assets/264f8683-d405-4661-b253-e92524a7e710
+https://github.com/user-attachments/assets/a5270c36-52b2-42d4-8420-7858a023c697
 
-## Highlights
+## What Acuta Does
 
-- **Native Windows capture**: Full display, window, and region capture with hardware encoding (NVENC, QSV, AMF, or CPU fallback) and dual-track system and microphone audio.
-- **No-blur zoom**: Deterministic auto-zoom and manual zoom segments with single-pass resampling and lossless zoom headroom guardrails.
-- **Non-destructive editor**: Trim, interior cuts, cursor smoothing, framing, and preview/export parity without modifying source recordings.
-- **Flexible export**: MP4, WebM, Web Loop, and GIF presets with optional microphone denoising.
+- **Smooth Windows screen recording**: Record your full screen, a single app window, or any custom area at up to your monitor's full refresh rate, with separate computer audio and microphone tracks.
+- **Crisp zoom without blur**: Automatically zoom in on your clicks and typing, or add your own zoom moments. Acuta zooms into your full-resolution capture so text stays sharp instead of looking stretched or fuzzy.
+- **Smooth mouse and easy editing**: Clean up shaky mouse movements, trim the start or end, cut out pauses or mistakes, and add clean backgrounds without ever overwriting your original recording.
+- **Clean audio and fast export**: Remove background microphone noise with one toggle and export ready-to-share MP4, WebM, looping clips, or GIFs.
+- **100% free, open-source, and offline**: No watermarks, no accounts, no cloud uploads, and no keystroke logging.
 
-## Download
+## Download & Install
 
-Prebuilt Windows x64 installers (`.exe` and `.msi`) and `SHA256SUMS.txt` are available on [GitHub Releases](https://github.com/matthewsardeng/acuta/releases/latest).
+1. Go to [GitHub Releases](https://github.com/matthewsardeng/acuta/releases/latest).
+2. Download **`Acuta_1.0.1_x64-setup.exe`** (quick per-user installer) or **`Acuta_1.0.1_x64_en-US.msi`**.
+3. Run the installer and launch **Acuta**. Everything needed to record and export is bundled.
 
-## System Requirements
+*(Verification checksums are provided in `SHA256SUMS.txt` on the release page.)*
 
-- Windows 10 (version 2004 / build 19041 or later) or Windows 11 (64-bit x64)
-- Microsoft Edge WebView2 Runtime (installed automatically if absent)
-- Direct3D 11/12 GPU (NVIDIA NVENC, Intel QSV, or AMD AMF recommended; CPU fallback included)
+## Requirements
+
+- Windows 10 (version 2004 or later) or Windows 11 (64-bit)
+- Any modern graphics card (NVIDIA, Intel, or AMD recommended; automatic CPU fallback included)
+- Microsoft Edge WebView2 (installed automatically if your PC does not have it yet)
+
+## Guides & Docs
+
+- [User Guide](./docs/USER_GUIDE.md): Step-by-step walkthrough for recording, editing, and exporting.
+- [Keyboard Shortcuts](./docs/KEYBOARD_SHORTCUTS.md): Quick reference for recording and timeline controls.
+- [Troubleshooting](./docs/TROUBLESHOOTING.md): Simple fixes for common Windows audio, HDR, and capture questions.
+- [How It Works (Architecture)](./docs/ARCHITECTURE.md): Plain-English overview plus technical reference for developers.
+- [Changelog](./CHANGELOG.md): Full list of updates in each release.
+- [Contributing](./CONTRIBUTING.md) & [Third-Party Notices](./THIRD_PARTY_NOTICES.md)
 
 ## Building from Source
 
-Requires Rust (with the `wasm32-unknown-unknown` target), MSVC Build Tools, Node.js 22+, and `pnpm` 10+.
+For developers who want to compile Acuta locally, you will need Rust (with the `wasm32-unknown-unknown` target), MSVC Build Tools, Node.js 22+, and `pnpm` 10+:
 
 ```powershell
 powershell -File tools/vendor-ffmpeg.ps1
@@ -35,16 +49,6 @@ pnpm --dir ui install
 pnpm --dir ui build
 Push-Location crates/app; pnpm dlx @tauri-apps/cli@2 build --bundles nsis msi; Pop-Location
 ```
-
-## Documentation
-
-- [User Guide](./docs/USER_GUIDE.md)
-- [Keyboard Shortcuts](./docs/KEYBOARD_SHORTCUTS.md)
-- [Troubleshooting](./docs/TROUBLESHOOTING.md)
-- [Architecture](./docs/ARCHITECTURE.md)
-- [Changelog](./CHANGELOG.md)
-- [Contributing](./CONTRIBUTING.md)
-- [Third-Party Notices](./THIRD_PARTY_NOTICES.md)
 
 ## License
 

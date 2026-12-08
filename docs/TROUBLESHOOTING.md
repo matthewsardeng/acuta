@@ -1,111 +1,84 @@
-# Acuta - Troubleshooting & OS Constraints
+# Acuta Troubleshooting & Common Questions
 
-This guide explains known Windows platform constraints (HDR, DRM, elevated apps, capture borders) and how to diagnose codec, audio, disk, and updater issues.
-
----
-
-## 1. HDR Displays
-
-**Symptom:** The Capture Bar shows *"HDR display active - Windows DWM will tone-map capture to SDR (BT.709)"*, or captured colours look slightly brighter/flatter than on an HDR monitor.
-
-- **Why:** In v1.0, Acuta captures BGRA8 SDR frames and encodes them with explicit BT.709 limited-range VUI metadata. Windows Desktop Window Manager (DWM) automatically tone-maps HDR monitors down to SDR during capture. Native HDR10 capture and HDR export are planned for post-1.0.
-- **What to do:**
-  - In **Windows Settings → System → Display → HDR**, adjust the **SDR content brightness** slider to a comfortable level (often 30–50%) so desktop UI elements do not clip during DWM tone-mapping.
-  - For colour-critical SDR UI demos, toggle HDR off temporarily (`Win+Alt+B`) before recording.
+Quick, plain-English answers for the most common Windows recording issues.
 
 ---
 
-## 2. DRM & Display-Protected Windows (Black Frames)
+## 1. Colors look washed out or too bright on an HDR monitor
 
-**Symptom:** A browser tab playing streaming video (Netflix, Disney+, Prime Video, etc.) or a protected desktop application appears black in the recording, and Acuta shows *"Target window is display-protected / DRM-restricted and may appear black"* (or logs a `drm_protected` marker in `telemetry.bin`).
+**Why it happens:** Acuta currently records in standard color (SDR). When HDR is turned on in Windows, Windows automatically converts your HDR screen to SDR during recording, which can make colors look slightly brighter or flatter.
 
-- **Why:** Windows Graphics Capture (WGC) and DXGI Desktop Duplication enforce OS display-affinity and hardware DRM policies (`WDA_EXCLUDEFROMCAPTURE` / protected content surfaces). Acuta cannot-and will not-bypass DRM protection.
-- **Note on Acuta's own UI:** Acuta intentionally sets `WDA_EXCLUDEFROMCAPTURE` on the floating **Recording Pill** so the timer and Stop/Pause controls never appear in your captured video.
-- **What to do:**
-  - Do not attempt to record DRM-protected streaming content.
-  - If a normal non-DRM browser window appears black due to an unrelated protected tab open in the same browser window, move the non-DRM tab into its own browser window before capturing.
+**How to fix it:**
+- Open **Windows Settings > System > Display > HDR** and adjust the **SDR content brightness** slider (around 30% to 50% usually looks best).
+- For exact colors in tutorials or demos, you can quickly turn HDR off before recording with `Win+Alt+B`.
 
 ---
 
-## 3. Elevated / Administrator Applications (UIPI)
+## 2. A browser tab or video app records as a black screen
 
-**Symptom:** Mouse movement, clicks, or Auto-Zoom focus tracking stop responding while interacting with an elevated application (such as Task Manager, an Administrator PowerShell/Terminal, Registry Editor, or a software installer), and Acuta displays *"Target window is running as Administrator (UIPI active)"* (logging a `uipi_elevated` marker).
+**Why it happens:** Streaming services (like Netflix, Disney+, or Prime Video) and some protected apps use Windows copy protection (DRM) that blocks all screen recorders from capturing them. Acuta respects these Windows rules and cannot bypass them.
 
-- **Why:** Windows User Interface Privilege Isolation (UIPI) prevents non-elevated processes from receiving low-level mouse hook (`WH_MOUSE_LL`) or UI Automation events when an Administrator window has foreground focus. Video capture continues uninterrupted, but cursor and focus telemetry cannot cross the privilege boundary.
-- **What to do:**
-  - Close Acuta from the system tray (**Quit Acuta**), then right-click **Acuta** and choose **Run as administrator** when you need to record interactions with elevated apps.
-  - **UAC Secure Desktop prompts:** Windows dims the screen on a separate Secure Desktop for UAC confirmation dialogs. No standard user-mode recorder can capture the Secure Desktop; video resumes automatically once the prompt closes.
+*(Note: Acuta also uses this same Windows feature on its own **Recording Pill** so your timer and Stop button stay hidden from your video.)*
 
----
-
-## 4. Codec Support, Hardware Encoders & Preview Proxies
-
-### Hardware Encoder Fallback Chain
-
-At startup (and automatically whenever your GPU driver or bundled FFmpeg version changes), Acuta probes available hardware encoders bound to each adapter's DXGI LUID and caches the profile at:
-
-```text
-%LOCALAPPDATA%\Acuta\encoder_profile.json
-```
-
-- **Standard Mode (4:2:0 8-bit):** `hevc_nvenc` / `hevc_amf` / `hevc_qsv` → `av1_nvenc` / `av1_amf` / `av1_qsv` → `h264_nvenc` / `h264_amf` / `h264_qsv` → `libx264` (CPU fallback).
-- **Pristine Mode (4:4:4):** `hevc_nvenc` → `libx265`.
-
-If you upgrade GPU drivers or swap displays and want to force a fresh probe, delete `%LOCALAPPDATA%\Acuta\encoder_profile.json` and relaunch Acuta.
-
-### Editor Preview Codecs & Automatic H.264 Proxies
-
-The editor preview uses Edge WebView2's hardware **WebCodecs `VideoDecoder`**:
-
-| Source Codec | WebView2 WebCodecs HW Decode | Editor Behavior |
-|---|---|---|
-| **H.264 High (4:2:0)** | Supported (HW + SW) | Direct playback, zero proxy |
-| **HEVC Main (4:2:0)** | Supported (HW on compatible GPUs/drivers) | Direct playback when supported; automatic H.264 proxy otherwise |
-| **AV1 Main (4:2:0)** | Supported (HW + SW) | Direct playback, zero proxy |
-| **HEVC Rext (4:4:4 Pristine)** | **Not supported** by Edge/WebView2 (`hw: false, sw: false`) | **Automatic background H.264 4:2:0 preview proxy** generated in `<recordings_root>/proxies/` |
-
-- **Export quality is unaffected:** Even when the editor uses a background H.264 proxy for smooth 60 fps scrubbing, native `wgpu` export **always reads the original high-quality `screen.mp4`** (including Pristine 4:4:4) directly without modifying your recording folder.
-- **Missing Windows HEVC hardware decode:** On PCs without Windows HEVC Video Extensions or hardware HEVC decode, Acuta automatically falls back to the background H.264 preview proxy when opening HEVC clips.
-
-### Dropped Frames or Throughput Warnings at High Resolution × High Hz
-
-- Extreme combinations (such as 4K at 240 Hz on a single hardware encode engine) can exceed GPU pixel throughput.
-- Click the **Cap to N Hz** action on the Capture Bar notice (or choose the **Recommended cap** entry in the FPS chip).
-- Press `Ctrl+Shift+D` on the Recording Pill to inspect live delivered VFR FPS, `p95` encode latency, and capture vs. encoder drops.
-
-### Missing FFmpeg DLLs (Developer / Portable Builds)
-
-Installed builds bundle all required FFmpeg 8.0.1 DLLs under `ffmpeg/bin/`. If running from source or a portable folder and Acuta reports missing FFmpeg libraries (`avcodec-62.dll`, `avformat-62.dll`, `avutil-60.dll`, `swresample-6.dll`):
-
-- Run `powershell -File tools/vendor-ffmpeg.ps1` from the repository root, **or**
-- Set the `RECORDER_FFMPEG_DIR` environment variable to a directory containing the FFmpeg 8.0.1 shared DLLs.
+**How to fix it:**
+- If a regular browser window shows up black because you have a streaming tab open in the same window, drag the tab you want to record into a separate browser window.
 
 ---
 
-## 5. Windows 10 Yellow Capture Border
+## 3. Mouse clicks stop tracking over Administrator apps
 
-- **Windows 11:** Acuta sets `IsBorderRequired = false` on WGC, so Display, Window, and Region captures are completely borderless.
-- **Windows 10 (build 19041+):** Display and single-monitor Region captures use DXGI Desktop Duplication (no yellow border). Window capture on Windows 10 uses WGC, where Windows 10 enforces a yellow border around the captured window.
-- **Workaround on Windows 10:** Use **Display** or **Region** capture to avoid the OS window border.
+**Why it happens:** Windows blocks regular apps from reading mouse clicks inside programs running as Administrator (such as Task Manager, Registry Editor, or an elevated terminal). Your video still records normally, but smooth cursor and auto-zoom cannot see clicks inside that window.
 
----
-
-## 6. Microphone, Audio Sync & Hotkey Conflicts
-
-- **No microphone detected / silent mic:** Click **Mic Settings** in the first-run banner (or open `ms-settings:privacy-microphone`) and ensure **Microphone access** and **Let desktop apps access your microphone** are enabled.
-- **Exclusive-mode audio apps:** If a DAW or communication app holds an audio device in WASAPI exclusive mode, shared-mode mic capture or loopback may fail to open. Disable exclusive mode in Windows Sound Control Panel (**Properties → Advanced → Allow applications to take exclusive control of this device**) or switch to a shared-mode device.
-- **Audio/video sync on long recordings:** Acuta anchors both video frames and WASAPI audio buffers to the system QPC clock and applies drift-compensated resampling during export.
-- **Global hotkey conflict:** If another app already registered `Ctrl+Shift+R`, Acuta displays a warning banner in the Capture Bar. Click the hotkey chip and press a different chord (at least one modifier + `A–Z`, `0–9`, `F1–F12`, or `Space`).
+**How to fix it:**
+- Quit Acuta from the system tray, then right-click **Acuta** and choose **Run as administrator** when you need to record Administrator windows.
+- Note: Windows security popups (UAC prompts that dim the whole screen) cannot be recorded by any standard app; recording continues automatically once you close the popup.
 
 ---
 
-## 7. Low Disk Space & Crash Recovery
+## 4. My microphone is missing or not recording
 
-- **Thresholds:** Acuta warns below **2 GiB** (or **10 min** estimated recording time) and blocks start / stops gracefully below **512 MiB** (or **2 min**).
-- **Recovering after a crash or power loss:** Open `%USERPROFILE%\Videos\Acuta\` and locate the latest `rec_*` folder. Because `screen.mp4` is written as fragmented MP4 (~0.5 s GOP) and `telemetry.bin` writes 1 Hz `Heartbeat` records, all flushed video fragments and completed telemetry records remain intact and can be opened directly in the editor.
+**How to fix it:**
+1. Click the small down-arrow next to the **Microphone** icon on the Capture Bar and make sure the right microphone is selected (and not muted).
+2. Open **Windows Settings > Privacy & security > Microphone** (or click **Mic Settings** in Acuta's setup banner) and turn on **Microphone access** and **Let desktop apps access your microphone**.
+3. If another audio app (like a DAW or voice chat app) has locked your microphone in "exclusive mode", open Windows **Sound Settings > More sound settings > Recording > Properties > Advanced** and uncheck **Allow applications to take exclusive control of this device**.
 
 ---
 
-## 8. Auto-Updater & Signing Notices
+## 5. Recording feels choppy or shows a frame-rate warning
 
-- On local source builds or unsigned test packages, **Check for Updates…** reports *"Auto-updater signing key is configured on official signed releases."* This is expected; signed public releases embed the updater public key and enforce `requireSignedVersion: true`.
+**Why it happens:** Recording at very high resolutions and refresh rates (like 4K at 165 Hz or 240 Hz) can overload your graphics card's video encoder.
+
+**How to fix it:**
+- Click the **Cap to N Hz** suggestion on the Capture Bar warning, or click the **FPS** button and pick `60 Hz` or `120 Hz`.
+- Press `Ctrl+Shift+D` while recording to check if any frames are being dropped.
+- If you recently updated your graphics drivers and want Acuta to re-test your GPU, delete `%LOCALAPPDATA%\Acuta\encoder_profile.json` and restart Acuta.
+
+---
+
+## 6. Why does a "Generating preview proxy" message appear?
+
+If you record in **Pristine (4:4:4)** quality or a format your PC's browser engine cannot decode directly for live scrubbing, Acuta automatically creates a lightweight preview copy in the background so the editor stays smooth at 60 fps.
+
+**Your final export always uses the original full-quality recording**, never the preview copy.
+
+---
+
+## 7. Why is there a yellow border when recording a Window on Windows 10?
+
+- On **Windows 11**, all recording modes (Display, Window, and Region) are completely borderless.
+- On **Windows 10**, **Display** and **Region** recording have no border, but Windows 10 itself forces a yellow border around single **Window** captures.
+
+**Workaround on Windows 10:** Use **Display** or **Region** capture instead of **Window** capture to avoid the yellow border.
+
+---
+
+## 8. My recording shortcut (`Ctrl+Shift+R`) doesn't work
+
+Another app on your PC is likely already using `Ctrl+Shift+R`. Open the **Settings (`⚙`)** menu on the Capture Bar, click the **Start / Stop** shortcut button, and press a different key combination (for example `Ctrl+Alt+R`).
+
+---
+
+## 9. Low disk space or recovering after a crash
+
+- Acuta warns you when your drive has less than **2 GB** (or ~10 minutes) of free space left, and stops safely if space drops below **512 MB** so your recording never gets corrupted.
+- If your PC ever loses power mid-recording, open your `Videos\Acuta\` folder and look for the latest `rec_*` folder. Acuta saves video in crash-safe chunks every second, so you can open that recording right in the Acuta editor and recover what was captured.

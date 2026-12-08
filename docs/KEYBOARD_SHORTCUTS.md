@@ -1,115 +1,90 @@
-# Acuta - Keyboard Shortcuts Reference
+# Acuta Keyboard Shortcuts
 
-Every workflow in Acuta-from capture setup and region selection to timeline editing, zooming, and exporting-is fully operable from the keyboard.
-
----
-
-## Global & Recording
-
-| Shortcut | Context | Action |
-|---|---|---|
-| `Ctrl+Shift+R` | Global (Windows) | Start or stop recording (default; configurable in the Capture Bar) |
-| `Ctrl+Shift+D` | Recording Pill | Toggle live debug stats overlay (FPS, encode latency, drops, backend) |
-| `Tab` / `Shift+Tab` | Capture Bar / Recording Pill | Move focus across controls |
-| `Enter` / `Space` | Capture Bar buttons | Activate control or open Display / Window / FPS popover |
-| `ArrowUp` / `ArrowDown` | Open Capture Bar popover | Move through Display, Window, or FPS options |
-| `Home` / `End` | Open Capture Bar popover | Jump to first or last popover option |
-| `Escape` | Open Capture Bar popover | Close popover and restore focus to its trigger button |
-
-> **Global hotkey rules:** Rebinding the global hotkey requires at least one modifier (`Ctrl`, `Alt`, `Shift`, or `Win`) combined with `A–Z`, `0–9`, `F1–F12`, or `Space` so normal typing is never intercepted.
+You can control almost everything in Acuta from your keyboard.
 
 ---
 
-## Region Selection Overlay
+## Recording
 
-| Shortcut | Action |
+| Shortcut | What It Does |
 |---|---|
-| `ArrowLeft` / `ArrowRight` / `ArrowUp` / `ArrowDown` | Initialize a centered 60% crop box (if none exists) or nudge selection by `16 px` |
-| `Shift+Arrow` | Nudge selection by `64 px` |
-| `Alt+Arrow` | Resize selection by `16 px` (clamped to display bounds, minimum `32×32` CSS px) |
-| `Alt+Shift+Arrow` | Resize selection by `64 px` |
-| `Enter` | Confirm selected region and return focus to the `Region` button (ignored when the `Esc to cancel` button is focused) |
-| `Escape` | Cancel region selection and return focus to the `Region` button |
+| `Ctrl+Shift+R` | Start or stop recording from anywhere in Windows (customizable in Settings) |
+| `Ctrl+Shift+D` | Show or hide the live stats bar while recording |
+| `Tab` / `Shift+Tab` | Move between buttons on the Capture Bar |
+| `Enter` / `Space` | Click the focused button or open a dropdown menu |
+| `Up` / `Down` arrows | Move through items in an open dropdown menu |
+| `Escape` | Close an open menu |
+
+> **Tip:** When setting a custom recording shortcut in Settings, use at least one modifier key (`Ctrl`, `Alt`, `Shift`, or `Win`) plus a letter, number, function key, or `Space` so it never interferes with normal typing.
 
 ---
 
-## Editor (Global)
+## Selecting a Recording Region
 
-All editor global shortcuts are automatically disabled while the Export Dialog is open. `Ctrl+Z` and `Ctrl+Y` yield to native text editing when focus is inside a text/number input or textarea.
+| Shortcut | What It Does |
+|---|---|
+| `Arrow keys` | Start a centered selection box (if none is drawn) or nudge it by `16 px` |
+| `Shift + Arrow keys` | Nudge the selection box faster (`64 px`) |
+| `Alt + Arrow keys` | Resize the selection box by `16 px` |
+| `Alt + Shift + Arrow keys` | Resize the selection box faster (`64 px`) |
+| `Enter` | Confirm the selected area |
+| `Escape` | Cancel region selection |
 
-| Shortcut | Action |
+---
+
+## Editor Basics
+
+| Shortcut | What It Does |
 |---|---|
 | `Ctrl+Z` | Undo |
 | `Ctrl+Y` or `Ctrl+Shift+Z` | Redo |
-| `Ctrl+S` | Save project immediately |
-| `Ctrl+E` | Open Export Dialog |
+| `Ctrl+S` | Save project right now (Acuta also autosaves automatically) |
+| `Ctrl+E` | Open the Export window |
 
 ---
 
-## Timeline - Playback & Navigation
+## Playback & Moving Around the Timeline
 
-Timeline shortcuts automatically yield when focus is inside an `<input>`, `<select>`, `<textarea>`, contenteditable element, focused timeline handle/segment, or open modal. When focus is on a push button or link, `Space` activates that button instead of toggling playback.
+*(These shortcuts pause automatically while you are typing in a text or number box.)*
 
-| Shortcut | Action |
+| Shortcut | What It Does |
 |---|---|
-| `Space` or `K` | Play / Pause |
-| `ArrowLeft` / `ArrowRight` | Step backward / forward 1 frame (seamlessly skips deleted cut gaps) |
-| `Shift+ArrowLeft` / `Shift+ArrowRight` | Step backward / forward `1 s` |
-| `Alt+ArrowLeft` / `Alt+ArrowRight` | Jump to previous / next magnetic snap target (clicks, zoom edges, edit edges, clip bounds) |
-| `J` / `L` | Seek backward / forward `1 s` |
-| `Shift+J` / `Shift+L` | Seek backward / forward `5 s` |
-| `Home` / `End` | Jump playhead to clip Trim In / Trim Out |
-| `S` | Toggle magnetic snapping |
-| `=` or `+` | Zoom timeline view in |
-| `-` | Zoom timeline view out |
-| `0` | Reset timeline view zoom to `1x` |
-| `Escape` | Clear active cut marks / exit Cut mode, or deselect current zoom segment |
+| `Space` or `K` | Play or pause preview |
+| `Left` / `Right` arrows | Step backward or forward 1 frame |
+| `Shift + Left` / `Right` | Jump backward or forward 1 second |
+| `Alt + Left` / `Right` | Jump to the previous or next click, cut, or zoom point |
+| `J` / `L` | Jump backward or forward 1 second |
+| `Shift + J` / `L` | Jump backward or forward 5 seconds |
+| `Home` / `End` | Jump to the start or end of your trimmed clip |
+| `S` | Turn snapping on or off |
+| `+` / `-` | Zoom the timeline view in or out |
+| `0` | Reset timeline zoom to fit |
+| `Escape` | Exit Cut mode or deselect the current zoom block |
 
 ---
 
-## Timeline - Trimming, Cutting & Zoom Segments
+## Trimming, Cutting & Zooming
 
-| Shortcut | Action |
+| Shortcut | What It Does |
 |---|---|
-| `[` | Set clip Trim In to current playhead |
-| `]` | Set clip Trim Out to current playhead |
-| `I` | Mark Cut In at current playhead |
-| `O` | Mark Cut Out at current playhead |
-| `X` | Apply marked cut range (if `I` and `O` are set), or toggle Cut drag mode |
-| `Delete` or `Backspace` | Apply marked cut range (if set), or delete currently selected zoom segment |
-| `Z` | Add a manual zoom segment at the current playhead |
-| `,` / `.` | Select previous / next zoom segment and seek playhead to its start |
-| `Shift+[` | Trim selected zoom segment start to current playhead |
-| `Shift+]` | Trim selected zoom segment end to current playhead |
+| `[` | Trim the start of the video to the playhead |
+| `]` | Trim the end of the video to the playhead |
+| `I` | Mark the start of a cut at the playhead |
+| `O` | Mark the end of a cut at the playhead |
+| `X` | Cut the marked section (if `I` and `O` are set), or toggle Cut mode |
+| `Delete` or `Backspace` | Delete the marked cut section, or delete the selected zoom block |
+| `Z` | Add a zoom block at the playhead |
+| `,` / `.` | Jump to the previous or next zoom block |
+| `Shift + [` | Move the selected zoom block's start to the playhead |
+| `Shift + ]` | Move the selected zoom block's end to the playhead |
 
-### Focused Timeline Handles & Segments
+### Fine-Tuning Timeline Handles
 
-Use `Tab` to focus individual handles or zoom segments on the timeline for fine keyboard adjustment:
+Press `Tab` to focus a trim handle or zoom block on the timeline, then nudge it cleanly:
 
-| Focused Control | Shortcut | Action |
+| Selected Item | Shortcut | What It Does |
 |---|---|---|
-| **Trim In / Trim Out handle** (`role="slider"`) | `ArrowLeft` / `ArrowRight` | Adjust trim edge by `±100 ms` |
-| **Trim In / Trim Out handle** | `Shift+ArrowLeft` / `Shift+ArrowRight` | Adjust trim edge by `±1 s` |
-| **Zoom segment body** | `ArrowLeft` / `ArrowRight` | Nudge segment timing by `±100 ms` (preserves duration) |
-| **Zoom segment body** | `Shift+ArrowLeft` / `Shift+ArrowRight` | Nudge segment timing by `±500 ms` |
-| **Zoom segment body** | `Delete` / `Backspace` | Delete zoom segment |
-| **Zoom start / end handle** | `ArrowLeft` / `ArrowRight` | Resize zoom edge by `±100 ms` |
-| **Zoom start / end handle** | `Shift+ArrowLeft` / `Shift+ArrowRight` | Resize zoom edge by `±500 ms` |
-
----
-
-## Export Dialog
-
-| Shortcut | Action |
-|---|---|
-| `Tab` / `Shift+Tab` | Cycle focus within the modal dialog (focus trapped inside dialog) |
-| `Escape` | Close dialog and restore focus to the trigger control |
-
----
-
-## Telemetry Debug Viewer
-
-| Shortcut | Action |
-|---|---|
-| `Space` | Play / Pause (yields to focused buttons) |
-| `ArrowLeft` / `ArrowRight` | Step backward / forward 1 frame |
+| **Trim handle** | `Left` / `Right` (`+ Shift` for 1 s) | Move trim edge by 0.1 s (or 1 s with `Shift`) |
+| **Zoom block** | `Left` / `Right` (`+ Shift` for 0.5 s) | Shift the zoom block earlier or later |
+| **Zoom edge handle** | `Left` / `Right` (`+ Shift` for 0.5 s) | Make the zoom block shorter or longer |
+| **Zoom block** | `Delete` or `Backspace` | Remove the zoom block |
