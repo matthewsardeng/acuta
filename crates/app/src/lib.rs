@@ -94,7 +94,17 @@ pub fn run() {
             if let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
                 let app_handle = app.handle().clone();
                 main_win.on_window_event(move |event| {
-                    if let WindowEvent::CloseRequested { .. } = event {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        if windows::has_other_open_windows_or_activity(
+                            &app_handle,
+                            MAIN_WINDOW_LABEL,
+                        ) {
+                            api.prevent_close();
+                            if let Some(win) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
+                                let _ = win.hide();
+                            }
+                            return;
+                        }
                         if let Some(st) = app_handle.try_state::<AppState>() {
                             st.stop_recording_if_active();
                         }
@@ -110,6 +120,8 @@ pub fn run() {
             commands::vibrancy_mode,
             commands::resize_capture_window,
             commands::minimize_capture_window,
+            commands::close_capture_window,
+            commands::show_capture_bar,
             commands::quit_app,
             commands::list_capture_sources,
             commands::get_encoder_profile,

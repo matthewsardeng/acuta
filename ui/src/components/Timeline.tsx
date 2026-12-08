@@ -120,20 +120,38 @@ export function Timeline(props: TimelineProps) {
   );
   const pxPerUs = createMemo(() => trackWidthPx() / safeDurationUs());
 
-  const effEdits = createMemo(() =>
-    effectiveEdits(props.edits, safeDurationUs()),
+  const effEdits = createMemo(
+    () => effectiveEdits(props.edits, safeDurationUs()),
+    undefined,
+    {
+      equals: (a, b) =>
+        a.length === b.length &&
+        a.every(
+          (r, i) =>
+            r.src_in_us === b[i].src_in_us && r.src_out_us === b[i].src_out_us,
+        ),
+    },
   );
   const trimBounds = createMemo(() =>
-    getClipTrimBounds(props.edits, safeDurationUs()),
+    getClipTrimBounds(effEdits(), safeDurationUs()),
   );
   const deletedRanges = createMemo(() =>
-    computeDeletedRanges(props.edits, safeDurationUs()),
+    computeDeletedRanges(effEdits(), safeDurationUs()),
   );
   const keptDurationUs = createMemo(() => totalKeptDurationUs(effEdits()));
   const editedTimeUs = createMemo(() =>
     sourceToEditedTimeUs(effEdits(), props.currentTimeUs, safeDurationUs()),
   );
   const hasCutsOrTrim = createMemo(() => deletedRanges().length > 0);
+  const [settledAriaTimeUs, setSettledAriaTimeUs] = createSignal(
+    props.currentTimeUs,
+  );
+  createEffect(() => {
+    const t = props.currentTimeUs;
+    if (!props.isPlaying) {
+      setSettledAriaTimeUs(t);
+    }
+  });
 
   const selectedZoomId = createMemo(() =>
     props.selection.kind === "zoom_segment" ? props.selection.id : null,
@@ -365,6 +383,12 @@ export function Timeline(props: TimelineProps) {
   const beginDrag = (e: PointerEvent, mode: DragMode) => {
     if (e.button !== 0) {
       return;
+    }
+    if (
+      document.activeElement instanceof HTMLElement &&
+      ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)
+    ) {
+      document.activeElement.blur();
     }
     e.preventDefault();
     e.stopPropagation();
@@ -1234,13 +1258,7 @@ export function Timeline(props: TimelineProps) {
             }}
           />
 
-          <div
-            ref={playheadRef}
-            class="timeline-playhead"
-            style={{
-              transform: `translate3d(${usToPx(props.currentTimeUs)}px, 0, 0)`,
-            }}
-          >
+          <div ref={playheadRef} class="timeline-playhead">
             <button
               type="button"
               role="slider"
@@ -1248,8 +1266,8 @@ export function Timeline(props: TimelineProps) {
               aria-label="Playhead position"
               aria-valuemin={0}
               aria-valuemax={safeDurationUs()}
-              aria-valuenow={props.currentTimeUs}
-              aria-valuetext={formatTimecodeUs(props.currentTimeUs)}
+              aria-valuenow={settledAriaTimeUs()}
+              aria-valuetext={formatTimecodeUs(settledAriaTimeUs())}
               title="Playhead: drag or use Arrow keys (Shift: 1s, Alt: snap targets)"
               onPointerDown={(e) => beginDrag(e, { kind: "scrub" })}
               onPointerMove={onDragPointerMove}

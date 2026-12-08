@@ -4,6 +4,18 @@ All notable changes to **Acuta** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.2] - 2026-12-08
+
+Editor performance, smooth zoom easing, and independent window lifecycle release.
+
+### Fixed & Improved
+- **Smooth Quintic Zoom-In / Zoom-Out Easing:** Upgraded `EasingCurve::EaseInOut` in `crates/motion-core` to C2-continuous quintic easing with 550 ms default ease-in and ease-out durations, switched camera baking to viewport/crop-rect interpolation (eliminating uneven optical speed and edge-clamping kinks near screen borders), and added smooth cross-blending and follow-spring continuity across overlapping and adjacent zoom segments.
+- **Auto-Zoom Defaults & Controls:** Set auto-zoom to opt-in (`enabled: false`) on newly recorded projects so fresh clips stay clean unless enabled, and exposed global Default Ease In and Ease Out curve/duration controls in the Contextual Inspector.
+- **Smooth, Lag-Free Editor Zoom Playback:** Fixed the `WebCodecsPreviewController` permanent GOP re-decode and `decoder.flush()` loop, added decode-ahead pipelining with background sample prefetching, and decoupled rendering to the continuous display clock (`currentTimeUs`) so zoom and cursor animate smoothly at display refresh rate across VFR frames (verified at 165 FPS, p95 6.2 ms frame pacing on real hardware).
+- **WebGPU & Editor Performance Optimizations:** Added exact bilinear-accelerated 9-tap Catmull-Rom sampling in `shaders/common/compositor.wgsl` for active playback (keeping full 16-tap Catmull-Rom and FSR 1 EASU+RCAS on paused frames and exports), cached Pass 0 and mipmaps per `VideoFrame`, cached GPU texture views/bind groups and cursor atlas textures across zoom buckets, pre-warmed common vector cursor buckets off the hot path, added worker-cached camera-only WASM re-baking (`bakeCameraOnly`), eliminated 60 fps Timeline playhead DOM/ARIA churn, and added 60 fps CSS-transform zoom preview for the HTML5 fallback.
+- **Timeline Focus & Shortcut Recovery:** Blurred focused Inspector inputs/selects on timeline pointerdown so `Space`, `Z`, and timeline shortcuts immediately work again after adjusting sliders or fields.
+- **Independent Capture Bar & Editor Window Lifecycle:** Stopped auto-opening the Editor when a recording ends (leaving the Capture Bar's "Open in Editor" notice and manual Editor button in control), updated Capture Bar Close (`X`) and `WM_CLOSE` to hide only the Capture Bar when the Editor, Telemetry Viewer, or an active recording/export is running, added a **Recorder** button to the Editor toolbar to restore the Capture Bar, and ensured closing the last remaining window exits `acuta.exe` cleanly.
+
 ## [1.0.1] - 2026-12-08
 
 Bug-fix and polish release improving Windows installer/binary icon embedding, Capture Bar window dragging, and Editor preview responsiveness.

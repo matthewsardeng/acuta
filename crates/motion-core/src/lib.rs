@@ -1183,4 +1183,115 @@ mod tests {
         assert_eq!(cx[5_500], hold_cx);
         assert_eq!(cy[5_500], hold_cy);
     }
+
+    #[test]
+    fn quintic_ease_in_out_is_symmetric_and_zero_slope_at_endpoints() {
+        assert_eq!(ZoomEaseSpec::default().duration_ms, 550);
+        assert_eq!(ZoomEaseSpec::default().curve, EasingCurve::EaseInOut);
+        assert!(eval_easing_f32(EasingCurve::EaseInOut, 0.01) < 0.001);
+        assert!(eval_easing_f32(EasingCurve::EaseInOut, 0.99) > 0.999);
+        assert!((eval_easing_f32(EasingCurve::EaseInOut, 0.5) - 0.5).abs() < 1e-6);
+        for i in 1..100 {
+            let u = (i as f32) * 0.01;
+            let sum = eval_easing_f32(EasingCurve::EaseInOut, u)
+                + eval_easing_f32(EasingCurve::EaseInOut, 1.0 - u);
+            assert!((sum - 1.0).abs() < 1e-5, "asymmetric at u={u}: sum={sum}");
+        }
+    }
+
+    #[test]
+    fn corner_zoom_has_no_edge_clamping_kink_and_overlapping_segments_blend_smoothly() {
+        let n = 4_000usize;
+        let cursor_x = vec![20.0_f32; n];
+        let cursor_y = vec![20.0_f32; n];
+        let corner_seg = CameraZoomSegment {
+            id: "corner".to_string(),
+            origin: CameraZoomOrigin::Manual,
+            edited: true,
+            start_us: 200_000,
+            end_us: 2_200_000,
+            scale: 2.5,
+            target: CameraZoomTarget::FixedRect {
+                x: 0.0,
+                y: 0.0,
+                w: 80.0,
+                h: 60.0,
+            },
+            ease_in: ZoomEaseSpec::default(),
+            ease_out: ZoomEaseSpec::default(),
+        };
+        let (cx, cy, zoom) =
+            bake_camera_tracks(&cursor_x, &cursor_y, &[corner_seg], 1920.0, 1080.0, 10.0);
+        // During ease-in (200..750ms), zoom is monotonically non-decreasing and center moves monotonically toward corner
+        for ms in 201..750 {
+            assert!(zoom[ms] + 1e-6 >= zoom[ms - 1], "zoom kink at {ms}");
+            assert!(cx[ms] <= cx[ms - 1] + 1e-4, "cx kink at {ms}");
+            assert!(cy[ms] <= cy[ms - 1] + 1e-4, "cy kink at {ms}");
+        }
+        // During ease-out (1650..2200ms), zoom is monotonically non-increasing and center returns monotonically
+        for ms in 1651..2200 {
+            assert!(
+                zoom[ms] <= zoom[ms - 1] + 1e-6,
+                "ease-out zoom kink at {ms}"
+            );
+            assert!(cx[ms] + 1e-4 >= cx[ms - 1], "ease-out cx kink at {ms}");
+            assert!(cy[ms] + 1e-4 >= cy[ms - 1], "ease-out cy kink at {ms}");
+        }
+
+        // Overlapping segments should transition without sudden single-ms teleports
+        let seg_a = CameraZoomSegment {
+            id: "a".to_string(),
+            origin: CameraZoomOrigin::Manual,
+            edited: true,
+            start_us: 200_000,
+            end_us: 2_000_000,
+            scale: 2.0,
+            target: CameraZoomTarget::FixedRect {
+                x: 100.0,
+                y: 100.0,
+                w: 200.0,
+                h: 120.0,
+            },
+            ease_in: ZoomEaseSpec::default(),
+            ease_out: ZoomEaseSpec::default(),
+        };
+        let seg_b = CameraZoomSegment {
+            id: "b".to_string(),
+            origin: CameraZoomOrigin::Manual,
+            edited: true,
+            start_us: 1_500_000,
+            end_us: 3_400_000,
+            scale: 2.0,
+            target: CameraZoomTarget::FixedRect {
+                x: 1400.0,
+                y: 700.0,
+                w: 200.0,
+                h: 120.0,
+            },
+            ease_in: ZoomEaseSpec::default(),
+            ease_out: ZoomEaseSpec::default(),
+        };
+        let (ox, oy, oz) =
+            bake_camera_tracks(&cursor_x, &cursor_y, &[seg_a, seg_b], 1920.0, 1080.0, 10.0);
+        for ms in 1..n {
+            assert!(
+                (ox[ms] - ox[ms - 1]).abs() < 15.0,
+                "cx jump at {ms}: {} -> {}",
+                ox[ms - 1],
+                ox[ms]
+            );
+            assert!(
+                (oy[ms] - oy[ms - 1]).abs() < 15.0,
+                "cy jump at {ms}: {} -> {}",
+                oy[ms - 1],
+                oy[ms]
+            );
+            assert!(
+                (oz[ms] - oz[ms - 1]).abs() < 0.05,
+                "zoom jump at {ms}: {} -> {}",
+                oz[ms - 1],
+                oz[ms]
+            );
+        }
+    }
 }

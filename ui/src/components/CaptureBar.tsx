@@ -561,9 +561,9 @@ export function CaptureBar() {
               <button
                 type="button"
                 class="bar-btn bar-btn--window bar-btn--close"
-                aria-label="Close Acuta"
-                title="Close Acuta"
-                onClick={session.quitApp}
+                aria-label="Close Capture Bar"
+                title="Close Capture Bar"
+                onClick={session.closeCaptureBar}
               >
                 <svg
                   width="14"

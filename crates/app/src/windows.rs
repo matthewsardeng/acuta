@@ -1,4 +1,6 @@
 use crate::app_state::AppState;
+use crate::export_manager::ExportJobPhase;
+use crate::session::RecordingPhase;
 use capture_win::{
     enumerate_displays, get_window_display_affinity, set_window_exclude_from_capture, RectPx,
     DISPLAY_AFFINITY_EXCLUDE_FROM_CAPTURE,
@@ -6,7 +8,7 @@ use capture_win::{
 use serde::Serialize;
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    WebviewWindowBuilder, WindowEvent,
 };
 
 #[cfg(target_os = "windows")]
@@ -94,6 +96,54 @@ pub(crate) fn show_and_focus_window(window: &WebviewWindow) {
     let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();
+}
+
+pub fn should_exit_when_window_closes(
+    other_visible_windows: bool,
+    recording_active: bool,
+    export_active: bool,
+) -> bool {
+    !other_visible_windows && !recording_active && !export_active
+}
+
+pub(crate) fn has_other_open_windows_or_activity(app: &AppHandle, excluding_label: &str) -> bool {
+    const TRACKED_WINDOWS: [&str; 4] = [
+        MAIN_WINDOW_LABEL,
+        EDITOR_WINDOW_LABEL,
+        DEBUG_VIEWER_LABEL,
+        RECORDING_PILL_LABEL,
+    ];
+    let other_visible = TRACKED_WINDOWS.iter().any(|&label| {
+        label != excluding_label
+            && app
+                .get_webview_window(label)
+                .is_some_and(|w| w.is_visible().unwrap_or(false))
+    });
+    let (recording_active, export_active) = app
+        .try_state::<AppState>()
+        .map(|st| {
+            let rec = st.recorder.phase() != RecordingPhase::Idle;
+            let exp = matches!(
+                st.export_manager.status().phase,
+                ExportJobPhase::Running | ExportJobPhase::Cancelling
+            );
+            (rec, exp)
+        })
+        .unwrap_or((false, false));
+    !should_exit_when_window_closes(other_visible, recording_active, export_active)
+}
+
+pub(crate) fn handle_capture_bar_close(app: &AppHandle) {
+    if has_other_open_windows_or_activity(app, MAIN_WINDOW_LABEL) {
+        if let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+            let _ = main_win.hide();
+        }
+        return;
+    }
+    if let Some(st) = app.try_state::<AppState>() {
+        st.stop_recording_if_active();
+    }
+    app.exit(0);
 }
 
 pub(crate) fn restore_main_window(app: &AppHandle) {
@@ -327,6 +377,15 @@ fn open_framed_window_blocking(
     if let Some(st) = app.try_state::<AppState>() {
         st.set_framed_vibrancy(mode);
     }
+    let app_handle = app.clone();
+    let label = spec.label;
+    window.on_window_event(move |event| {
+        if let WindowEvent::Destroyed = event {
+            if !has_other_open_windows_or_activity(&app_handle, label) {
+                app_handle.exit(0);
+            }
+        }
+    });
     let _ = window.set_focus();
     Ok(())
 }
@@ -394,5 +453,14 @@ mod tests {
             h <= 120,
             "main window initial height should hug capture bar, got {h}"
         );
+    }
+
+    #[test]
+    fn window_close_exits_only_when_no_other_windows_or_background_activity() {
+        assert!(should_exit_when_window_closes(false, false, false));
+        assert!(!should_exit_when_window_closes(true, false, false));
+        assert!(!should_exit_when_window_closes(false, true, false));
+        assert!(!should_exit_when_window_closes(false, false, true));
+        assert!(!should_exit_when_window_closes(true, true, true));
     }
 }

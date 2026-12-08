@@ -551,6 +551,14 @@ export function createCaptureSession() {
     }
   };
 
+  const closeCaptureBar = () => {
+    if (tauri) {
+      void invokeCommand("close_capture_window").catch(() => {
+        /* ignore close command failures */
+      });
+    }
+  };
+
   const quitApp = () => {
     if (tauri) {
       void invokeCommand("quit_app").catch(() => {
@@ -789,6 +797,7 @@ export function createCaptureSession() {
     openWindowsMicSettings,
     dismissFirstRunGuidance,
     minimizeWindow,
+    closeCaptureBar,
     quitApp,
   };
 }

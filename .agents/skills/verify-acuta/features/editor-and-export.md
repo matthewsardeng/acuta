@@ -6,9 +6,10 @@
 - Export dialog with MP4 / WebM / GIF presets, progress bar, cancel, and `ffprobe`-valid output files.
 
 ## How to get to it (user POV)
-1. Stop a recording (auto-opens Editor) or click Open Editor from the Capture Bar / Tray.
+1. Stop a recording (stays on Capture Bar with "Open in Editor" notice) and click Open in Editor, or click Open Editor from the Capture Bar / Tray.
 2. Scrub the timeline, adjust framing/zoom/cursor/audio controls in the contextual inspector, and verify preview updates smoothly.
 3. Click Export, pick a preset, run export, and verify the resulting video file plays cleanly.
+4. Click Close (`X`) on the Capture Bar while Editor is open — Editor stays alive, and clicking **Recorder** in the Editor toolbar restores the Capture Bar.
 
 ## Driving it with verify-acuta
 ```powershell

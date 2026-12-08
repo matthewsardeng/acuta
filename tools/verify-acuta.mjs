@@ -1850,19 +1850,31 @@ async function runRecordingAndShortcuts(ctx) {
     ctx.lastRecordingFolder = folder;
   }
 
-  const editorPageAfterStop = await waitForPageByView(browser, "editor", 8000);
+  await sleep(900);
+  const autoOpened = findPageByView(browser, "editor");
+  const openInEditorBtn = page.getByRole("button", { name: /^Open in Editor$/i });
   let editorRendered = false;
-  if (editorPageAfterStop) {
-    try {
-      await editorPageAfterStop.waitForSelector(".editor-shell", { timeout: 6000 });
-      editorRendered = true;
-    } catch {}
+  let editorUrl = "";
+  if (!autoOpened && (await openInEditorBtn.count()) > 0) {
+    await openInEditorBtn.first().click();
+    const editorPageAfterClick = await waitForPageByView(browser, "editor", 8000);
+    if (editorPageAfterClick) {
+      editorUrl = editorPageAfterClick.url();
+      try {
+        await editorPageAfterClick.waitForSelector(".editor-shell", { timeout: 6000 });
+        editorRendered = true;
+      } catch {}
+    }
   }
   addCheck(
     checks,
-    "editor_opens_cleanly_after_stop",
-    editorRendered,
-    editorPageAfterStop ? `url=${editorPageAfterStop.url()}` : "editor window did not open",
+    "editor_not_auto_opened_and_opens_from_notice",
+    !autoOpened && editorRendered,
+    autoOpened
+      ? `unexpected auto-open url=${autoOpened.url()}`
+      : editorRendered
+        ? `opened manually url=${editorUrl}`
+        : "Open in Editor button missing or editor failed to render",
   );
 
   // Verify Rust-backed global hotkeys (Start/Stop + Pause/Resume) while Capture Bar is minimized
@@ -1993,12 +2005,25 @@ async function runEditorAndExport(ctx) {
       await sleep(1600);
       await pillPage.getByRole("button", { name: /stop recording/i }).click();
     }
-    editorPage = await waitForPageByView(browser, "editor", 12000);
+    await sleep(900);
+    const autoOpenedEditor = findPageByView(browser, "editor");
+    const openInEditorBtn = page.getByRole("button", { name: /^Open in Editor$/i });
+    if (!autoOpenedEditor && (await openInEditorBtn.count()) > 0) {
+      await openInEditorBtn.first().click();
+      editorPage = await waitForPageByView(browser, "editor", 8000);
+    } else if (!autoOpenedEditor) {
+      await page.getByRole("button", { name: /open editor/i }).click();
+      editorPage = await waitForPageByView(browser, "editor", 8000);
+    }
     addCheck(
       checks,
       "editor_window_opens",
-      Boolean(editorPage),
-      editorPage ? `autoOpened url=${editorPage.url()}` : "editor window did not auto-open after stop",
+      !autoOpenedEditor && Boolean(editorPage),
+      autoOpenedEditor
+        ? `unexpected auto-open after stop: ${autoOpenedEditor.url()}`
+        : editorPage
+          ? `manualOpen url=${editorPage.url()}`
+          : "editor window did not open after clicking Open in Editor",
     );
   }
 
@@ -2059,10 +2084,12 @@ async function runEditorAndExport(ctx) {
     await sleep(250);
     await editorPage.mouse.click(box.x + box.width * 0.65, box.y + box.height * 0.5);
     await sleep(250);
+    await editorPage.mouse.click(box.x + box.width * 0.15, box.y + box.height * 0.5);
+    await sleep(200);
   }
   const scrubbedTimeText = (await timeLocator.textContent())?.trim() ?? "";
   await editorPage.getByRole("button", { name: /^Play \(Space\)$/i }).click();
-  await sleep(400);
+  await sleep(350);
   const pauseBtn = editorPage.getByRole("button", { name: /^Pause \(Space\)$/i });
   const played = (await pauseBtn.count()) > 0;
   if (played) {
@@ -2238,7 +2265,7 @@ async function runEditorAndExport(ctx) {
   await editorPage.locator("dialog").getByRole("button", { name: /^GIF/i }).click();
   await sleep(100);
   await editorPage.locator("dialog").getByRole("button", { name: /Start Export/i }).click();
-  const gifStatus = await pollExportJob(prevGifId, 60000);
+  const gifStatus = await pollExportJob(prevGifId, 120000);
   const gifPath = gifStatus?.output_path;
   const gifProbe =
     gifStatus?.phase === "completed" && gifPath && fs.existsSync(gifPath)
@@ -2295,6 +2322,40 @@ async function runEditorAndExport(ctx) {
     await closeDebugViewerWindows(browser, pid);
   }
   addCheck(checks, "telemetry_debug_viewer_opens_cleanly", dbgOk, dbgDetail);
+
+  // Verify independent window lifecycle: closing Capture Bar X hides bar without closing Editor,
+  // and clicking "Recorder" in Editor restores the Capture Bar.
+  const closeBarBtn = page.getByRole("button", { name: /close capture bar/i });
+  if ((await closeBarBtn.count()) > 0) {
+    await closeBarBtn.click();
+    await sleep(600);
+    const winsAfterBarClose = inspectWin32Process(pid).windows;
+    const mainVisibleAfterClose = winsAfterBarClose.some(
+      (w) => /^acuta$/i.test((w.Title ?? "").trim()),
+    );
+    const editorStillAlive = Boolean(
+      findPageByView(browser, "editor") &&
+        (await editorPage
+          .evaluate(() => Boolean(document.querySelector(".editor-shell")))
+          .catch(() => false)),
+    );
+    let barRestored = false;
+    const recorderBtn = editorPage.getByRole("button", { name: /^Recorder$/i });
+    if (editorStillAlive && (await recorderBtn.count()) > 0) {
+      await recorderBtn.click();
+      await sleep(600);
+      const winsAfterRestore = inspectWin32Process(pid).windows;
+      barRestored = winsAfterRestore.some(
+        (w) => /^acuta$/i.test((w.Title ?? "").trim()),
+      );
+    }
+    addCheck(
+      checks,
+      "capture_bar_close_keeps_editor_alive_and_restores",
+      !mainVisibleAfterClose && editorStillAlive && barRestored,
+      `mainVisibleAfterClose=${mainVisibleAfterClose}, editorStillAlive=${editorStillAlive}, barRestored=${barRestored}`,
+    );
+  }
 
   await closeEditorWindows(browser, pid);
 

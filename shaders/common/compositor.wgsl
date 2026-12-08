@@ -92,6 +92,47 @@ fn sample_catmull_rom_16tap(uv: vec2<f32>, mip_level: f32) -> vec4<f32> {
     return max(acc, vec4<f32>(0.0));
 }
 
+fn sample_catmull_rom_9tap(uv: vec2<f32>, mip_level: f32) -> vec4<f32> {
+    let mip_i = i32(mip_level);
+    let tex_size = max(vec2<f32>(textureDimensions(src_tex, mip_i)), vec2<f32>(1.0));
+    let inv_size = 1.0 / tex_size;
+    let half_texel = 0.5 * inv_size;
+    let coord = uv * tex_size - 0.5;
+    let base = floor(coord);
+    let f = coord - base;
+
+    let wx = catmull_rom_weights(f.x);
+    let wy = catmull_rom_weights(f.y);
+
+    let w12_x = wx.y + wx.z;
+    let w12_y = wy.y + wy.z;
+    let off_x = wx.z / max(w12_x, 1e-6);
+    let off_y = wy.z / max(w12_y, 1e-6);
+
+    let u0 = clamp((base.x - 0.5) * inv_size.x, half_texel.x, 1.0 - half_texel.x);
+    let u12 = clamp((base.x + 0.5 + off_x) * inv_size.x, half_texel.x, 1.0 - half_texel.x);
+    let u3 = clamp((base.x + 2.5) * inv_size.x, half_texel.x, 1.0 - half_texel.x);
+
+    let v0 = clamp((base.y - 0.5) * inv_size.y, half_texel.y, 1.0 - half_texel.y);
+    let v12 = clamp((base.y + 0.5 + off_y) * inv_size.y, half_texel.y, 1.0 - half_texel.y);
+    let v3 = clamp((base.y + 2.5) * inv_size.y, half_texel.y, 1.0 - half_texel.y);
+
+    let row0 =
+        textureSampleLevel(src_tex, linear_sampler, vec2<f32>(u0, v0), mip_level) * wx.x +
+        textureSampleLevel(src_tex, linear_sampler, vec2<f32>(u12, v0), mip_level) * w12_x +
+        textureSampleLevel(src_tex, linear_sampler, vec2<f32>(u3, v0), mip_level) * wx.w;
+    let row12 =
+        textureSampleLevel(src_tex, linear_sampler, vec2<f32>(u0, v12), mip_level) * wx.x +
+        textureSampleLevel(src_tex, linear_sampler, vec2<f32>(u12, v12), mip_level) * w12_x +
+        textureSampleLevel(src_tex, linear_sampler, vec2<f32>(u3, v12), mip_level) * wx.w;
+    let row3 =
+        textureSampleLevel(src_tex, linear_sampler, vec2<f32>(u0, v3), mip_level) * wx.x +
+        textureSampleLevel(src_tex, linear_sampler, vec2<f32>(u12, v3), mip_level) * w12_x +
+        textureSampleLevel(src_tex, linear_sampler, vec2<f32>(u3, v3), mip_level) * wx.w;
+
+    return max(row0 * wy.x + row12 * w12_y + row3 * wy.w, vec4<f32>(0.0));
+}
+
 fn load_src_clamped(coord: vec2<i32>, max_coord: vec2<i32>) -> vec3<f32> {
     let c = clamp(coord, vec2<i32>(0, 0), max_coord);
     return textureLoad(src_tex, c, 0).rgb;
@@ -435,11 +476,17 @@ fn sample_content_linear(out_px: vec2<f32>) -> vec3<f32> {
         if (u.flags.z >= 0.5) {
             return sample_fsr1_easu(src_pos).rgb;
         }
-        return sample_catmull_rom_16tap(src_pos / u.dims.xy, 0.0).rgb;
+        if (is_static) {
+            return sample_catmull_rom_16tap(src_pos / u.dims.xy, 0.0).rgb;
+        }
+        return sample_catmull_rom_9tap(src_pos / u.dims.xy, 0.0).rgb;
     }
 
     let mip = clamp(floor(log2(max(s_max, 1.0))), 0.0, u.flags.y);
-    return sample_catmull_rom_16tap(src_pos / u.dims.xy, mip).rgb;
+    if (is_static) {
+        return sample_catmull_rom_16tap(src_pos / u.dims.xy, mip).rgb;
+    }
+    return sample_catmull_rom_9tap(src_pos / u.dims.xy, mip).rgb;
 }
 
 fn compose_framed_and_overlays(out_px: vec2<f32>, content_rgb: vec3<f32>, content_mask: f32) -> vec3<f32> {

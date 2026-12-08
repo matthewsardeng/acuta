@@ -449,7 +449,6 @@ pub(crate) fn stop_recording_blocking(app: &AppHandle) -> Result<CompletedRecord
     sync_tray(app, &state, RecordingPhase::Idle);
     if let Ok(ref completed) = res {
         let _ = app.emit("recorder://recording-completed", completed);
-        let _ = open_editor_window_blocking(app, Some(completed.folder.clone()));
     }
     res
 }

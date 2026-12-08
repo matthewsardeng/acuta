@@ -5,7 +5,7 @@
 - True-transparent frameless floating pill with zero OS Mica/Acrylic rectangular box behind it.
 - Dynamic window height that tightly hugs the pill when idle and expands only while a popover or notice is open.
 - Explicit Minimize and Close controls on the Capture Bar.
-- Taskbar "Close window" (`WM_CLOSE`), Alt+F4, and bar Close cleanly terminate `acuta.exe` (exit code 0).
+- Independent window lifecycle: clicking Capture Bar Close (`X`) or sending `WM_CLOSE` hides only the Capture Bar if the Editor (or Telemetry Viewer) is open; when no other window or active recording/export remains, it cleanly terminates `acuta.exe` (exit code 0).
 
 ## How to get to it (user POV)
 1. Launch Acuta from Start Menu / desktop / compiled binary.
