@@ -481,8 +481,9 @@ pub fn list_recent_recordings(recordings_root: &Path, limit: usize) -> Vec<Recor
             })
             .unwrap_or((0, 0));
 
+        let canonical_dir = dir.canonicalize().unwrap_or(dir);
         items.push(RecordingFolderSummary {
-            folder: crate::export_manager::format_path_for_explorer(&dir),
+            folder: crate::export_manager::format_path_for_explorer(&canonical_dir),
             name: entry.file_name().to_string_lossy().into_owned(),
             active_duration_ms,
             has_video,
